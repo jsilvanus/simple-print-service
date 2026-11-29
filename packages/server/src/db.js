@@ -31,6 +31,16 @@ export function openDatabase(file = ":memory:") {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS device_tokens (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      revoked_at TEXT,
+      last_seen_at TEXT,
+      supplies_json TEXT,
+      supplies_at TEXT
+    );
     CREATE INDEX IF NOT EXISTS print_jobs_scope_created ON print_jobs (scope, created_at);
     CREATE INDEX IF NOT EXISTS print_jobs_created ON print_jobs (created_at);
   `);
