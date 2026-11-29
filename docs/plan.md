@@ -11,8 +11,8 @@ This file tracks the order of work.
 | Package | Role |
 |---|---|
 | server | Fastify, `/api/v1`, OpenAPI, SQLite (dev) / Postgres (prod), disk or S3 storage, Chromium HTML to PDF generators |
-| kiosk | React + Vite: carousel, gallery, print dialog, printer state, 60 s idle reset |
-| phone | Web page opened from a QR code; reuses the kiosk endpoints under a phone token (see "Phone printing") |
+| kiosk | React + Vite: carousel, gallery, print dialog, printer state, 60 s idle reset, rotating QR code |
+| phone | Web page opened from the QR code; reuses the kiosk endpoints under a phone token (see "Phone printing") |
 | admin | React, Tunnus OIDC: uploads, ordering, job log, supplies, device tokens, vouchers |
 | agent | Outbound WebSocket to the server with a device token; IPP Print-Job, Get-Job-Attributes, Get-Printer-Attributes, supply reporting |
 | sissi-view | React component: tap a slide with a printId to open the print dialog |
@@ -29,7 +29,7 @@ This file tracks the order of work.
 7. phone UI: QR landing page, phone token, quotas (reuses kiosk endpoints).
 8. sissi-view component (needs a small change in simple-smart-signage; ask first).
 9. generators: renderer, church-year sheet, event list connector (Katrina preset, placeholder URL).
-10. vouchers: issue, PIN entry on phone and kiosk, free-form PDF unlock, audit log (after kiosk and phone work).
+10. vouchers: issue, PIN entry on phone and kiosk, PDF unlock, audit log (after kiosk and phone work).
 11. cli, Dockerfile, `docs/DEPLOYMENT.md` (handoff only; no VPS deploy from this project).
 12. canva-pieco-app "Tulostettavat" export target (separate repo and thread).
 
@@ -47,10 +47,11 @@ This file tracks the order of work.
 
 Chosen over direct AirPrint/Mopria (no quota, no audit, reopens protocols) and vendor cloud print (data leaves the premises). Discovery: `/mnt/project-files/print/qr-personal-device-discovery-2026-11-29.md`.
 
-- A QR code (poster or kiosk sticker) opens a page on the server, e.g. `/p?k=<short-lived token>`.
-- The page reuses the kiosk endpoints (list leaflets, create print job) under a phone-session token.
-- Quota: 5 sheets per hour per phone by default, configurable in the admin UI.
-- PDF upload from phones is off by default, behind the config flag `SIPSI_PHONE_PDF_UPLOAD` (off).
+- The kiosk shows a QR code that rotates every 10 minutes. It opens the phone page on the server with a short-lived token; a scanned code expires with its window.
+- The phone page reuses the kiosk endpoints (list leaflets, create print job) under a phone-session token.
+- Quota: 10 sheets per hour per phone by default, configurable in the admin UI.
+- "Save PDF to phone" option: the phone downloads the PDF of a leaflet or sheet it selected, within the same quota rules.
+- PDF upload from phones is not part of the phone page. PDF uploads go only through deacon vouchers (see below). The config flag `SIPSI_PHONE_PDF_UPLOAD` (off) is kept for the voucher path only.
 - Public URL: rate-limited; QR tokens are short-lived and single-purpose.
 - The agent prints as for kiosk jobs; phones never talk to the printer.
 
