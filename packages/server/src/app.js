@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
+import websocket from "@fastify/websocket";
 import { HttpError } from "./errors.js";
 import { createLeafletStore } from "./leaflets.js";
 import { registerLeafletRoutes } from "./routes/leaflets.js";
@@ -8,6 +9,8 @@ import { createQuota, DEFAULT_LIMITS } from "./quota.js";
 import { createJobStore } from "./jobs.js";
 import { registerJobRoutes } from "./routes/jobs.js";
 import { registerSignedRoutes } from "./routes/signed.js";
+import { createDeviceStore } from "./devices.js";
+import { createAgentHub } from "./agent-hub.js";
 
 export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
 
@@ -35,6 +38,7 @@ export async function buildApp({
   const app = Fastify({ logger, bodyLimit: 64 * 1024 });
 
   await app.register(multipart, { limits: { fileSize: maxPdfBytes, files: 1, fields: 0 } });
+  await app.register(websocket);
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof HttpError) {
@@ -59,9 +63,16 @@ export async function buildApp({
   registerLeafletRoutes(app, { store, maxPdfBytes });
 
   const quota = createQuota(db, { ...DEFAULT_LIMITS, ...limits });
-  const jobs = createJobStore({ db, quota, leaflets: store });
+  const devices = createDeviceStore({ db });
+  /** @type {ReturnType<typeof createAgentHub> | null} */
+  let hub = null;
+  const jobs = createJobStore({ db, quota, leaflets: store, onCreated: () => hub?.dispatch() });
+  hub = createAgentHub({ jobs, devices, linkSecret, log: (m) => app.log.info(m) });
   registerJobRoutes(app, { jobs, resolveScope });
   registerSignedRoutes(app, { store, secret: linkSecret });
+
+  app.get("/api/v1/agent/socket", { websocket: true }, (socket) => hub.handle(socket));
+  app.decorate("sipsi", { devices, jobs, hub });
 
   return app;
 }

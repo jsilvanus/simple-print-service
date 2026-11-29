@@ -29,12 +29,15 @@ export function toJobDto(row) {
  * Quota is checked when the job is created, and the sheets are counted from then on.
  * @param {{ db: import("node:sqlite").DatabaseSync, quota: ReturnType<import("./quota.js").createQuota>, leaflets: { has: (id: string) => boolean } }} deps
  */
-export function createJobStore({ db, quota, leaflets }) {
+export function createJobStore({ db, quota, leaflets, onCreated = () => {} }) {
   const insert = db.prepare(
     "INSERT INTO print_jobs (id, leaflet_id, scope, copies, color, sheets, status, error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', NULL, ?, ?)",
   );
   const selectOne = db.prepare("SELECT * FROM print_jobs WHERE id = ?");
   const selectForScope = db.prepare("SELECT * FROM print_jobs WHERE scope = ? ORDER BY created_at DESC, id LIMIT 100");
+  const selectQueued = db.prepare(
+    "SELECT id, leaflet_id, copies, color FROM print_jobs WHERE status = 'QUEUED' ORDER BY created_at, id LIMIT 50",
+  );
   const setStatus = db.prepare("UPDATE print_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?");
 
   return {
@@ -68,6 +71,7 @@ export function createJobStore({ db, quota, leaflets }) {
       const id = randomUUID();
       const stamp = now();
       insert.run(id, input.leafletId, scope, copies, color ? 1 : 0, sheets, stamp, stamp);
+      onCreated();
       return toJobDto(selectOne.get(id));
     },
 
@@ -79,6 +83,17 @@ export function createJobStore({ db, quota, leaflets }) {
       const row = selectOne.get(id);
       if (!row || row.scope !== scope) throw new HttpError(404, "job not found");
       return toJobDto(row);
+    },
+
+    /**
+     * Queued jobs the agent hub may send, oldest first, skipping ids in `exclude`.
+     * @param {Set<string>} exclude
+     */
+    nextQueued(exclude) {
+      return selectQueued
+        .all()
+        .filter((row) => !exclude.has(row.id))
+        .map((row) => ({ id: row.id, leafletId: row.leaflet_id, copies: row.copies, color: row.color === 1 }));
     },
 
     /** @param {string} scope */

@@ -96,8 +96,14 @@ agent -> server   { "type": "job.status", "jobId": 5, "status": "failed", "error
 agent -> server   { "type": "supplies", "printer": { "state": "idle", ... }, "markers": [ ... ] }
 ```
 
-The server side of this socket (`/api/v1/agent/socket`) is not built yet. It belongs to the next
-server task. The agent is written against this contract, so both sides must change together.
+The server side is `GET /api/v1/agent/socket` (WebSocket, `packages/server/src/agent-hub.js`).
+It sends a job only to a connected device that has no job in flight. A device may only report on
+jobs sent to it. If a device disconnects before it reports `printing`, its job goes back to the
+queue. A job that was already `printing` when the device dropped stays `PRINTING`; recovery for
+that case is a later task. Unknown or revoked tokens are closed with code 4401.
+
+Device tokens are created with `devices.create(name)` in the server (the admin UI, task 5, adds
+the screen). Only the SHA-256 hash is stored.
 
 ## Printer
 
