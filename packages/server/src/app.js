@@ -4,6 +4,9 @@ import { HttpError } from "./errors.js";
 import { createLeafletStore } from "./leaflets.js";
 import { registerLeafletRoutes } from "./routes/leaflets.js";
 import { openapiDocument } from "./openapi.js";
+import { createQuota, DEFAULT_LIMITS } from "./quota.js";
+import { createJobStore } from "./jobs.js";
+import { registerJobRoutes } from "./routes/jobs.js";
 
 export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
 
@@ -14,8 +17,18 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
  * @param {import("./storage.js").LocalStorage} options.storage
  * @param {number} [options.maxPdfBytes]
  * @param {boolean} [options.logger]
+ * @param {(request: import("fastify").FastifyRequest) => string | null} [options.resolveScope]
+ *   Maps a request to who prints ("phone:..." or "device:..."). Default: nobody (401 on job routes).
+ * @param {Partial<typeof DEFAULT_LIMITS>} [options.limits]
  */
-export async function buildApp({ db, storage, maxPdfBytes = DEFAULT_MAX_PDF_BYTES, logger = false }) {
+export async function buildApp({
+  db,
+  storage,
+  maxPdfBytes = DEFAULT_MAX_PDF_BYTES,
+  logger = false,
+  resolveScope = () => null,
+  limits = {},
+}) {
   const app = Fastify({ logger, bodyLimit: 64 * 1024 });
 
   await app.register(multipart, { limits: { fileSize: maxPdfBytes, files: 1, fields: 0 } });
@@ -41,6 +54,10 @@ export async function buildApp({ db, storage, maxPdfBytes = DEFAULT_MAX_PDF_BYTE
 
   const store = createLeafletStore({ db, storage });
   registerLeafletRoutes(app, { store, maxPdfBytes });
+
+  const quota = createQuota(db, { ...DEFAULT_LIMITS, ...limits });
+  const jobs = createJobStore({ db, quota, leaflets: store });
+  registerJobRoutes(app, { jobs, resolveScope });
 
   return app;
 }

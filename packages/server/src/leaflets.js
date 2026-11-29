@@ -75,6 +75,12 @@ export function createLeafletStore({ db, storage }) {
       return toLeafletDto(requireRow(id));
     },
 
+    /** True when the leaflet exists and has a PDF (only those can be printed). */
+    has(id) {
+      const row = selectOne.get(id);
+      return Boolean(row && row.storage_key);
+    },
+
     /** @param {unknown} body */
     create(body) {
       const input = body ?? {};

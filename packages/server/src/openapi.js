@@ -80,6 +80,36 @@ export const openapiDocument = {
         },
       },
     },
+    "/api/v1/jobs": {
+      get: {
+        summary: "List my print jobs (the caller's scope; newest first, up to 100)",
+        responses: {
+          200: { description: "Job list", content: { "application/json": { schema: { $ref: "#/components/schemas/JobList" } } } },
+          401: { $ref: "#/components/responses/Error" },
+        },
+      },
+      post: {
+        summary: "Queue a print job within the caller's sheet quota",
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/JobInput" } } } },
+        responses: {
+          201: { description: "Queued", content: { "application/json": { schema: { $ref: "#/components/schemas/Job" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          401: { $ref: "#/components/responses/Error" },
+          429: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/jobs/{id}": {
+      get: {
+        summary: "Get one of my print jobs (other scopes get 404)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          200: { description: "Job", content: { "application/json": { schema: { $ref: "#/components/schemas/Job" } } } },
+          401: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
   },
   components: {
     parameters: {
@@ -120,6 +150,35 @@ export const openapiDocument = {
         properties: {
           title: { type: "string", minLength: 1, maxLength: 200 },
           description: { type: "string", maxLength: 2000 },
+        },
+      },
+      Job: {
+        type: "object",
+        required: ["id", "leafletId", "copies", "color", "sheets", "status", "error", "createdAt", "updatedAt"],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          leafletId: { type: "string", format: "uuid" },
+          copies: { type: "integer", minimum: 1, maximum: 10 },
+          color: { type: "boolean" },
+          sheets: { type: "integer" },
+          status: { type: "string", enum: ["QUEUED", "PRINTING", "DONE", "FAILED", "CANCELLED"] },
+          error: { type: ["string", "null"] },
+          createdAt: { type: "string" },
+          updatedAt: { type: "string" },
+        },
+      },
+      JobList: {
+        type: "object",
+        required: ["items"],
+        properties: { items: { type: "array", items: { $ref: "#/components/schemas/Job" } } },
+      },
+      JobInput: {
+        type: "object",
+        required: ["leafletId"],
+        properties: {
+          leafletId: { type: "string", format: "uuid" },
+          copies: { type: "integer", minimum: 1, maximum: 10, default: 1 },
+          color: { type: "boolean", default: true },
         },
       },
       Error: {

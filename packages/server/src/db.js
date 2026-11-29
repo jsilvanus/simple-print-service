@@ -19,6 +19,20 @@ export function openDatabase(file = ":memory:") {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS print_jobs (
+      id TEXT PRIMARY KEY,
+      leaflet_id TEXT NOT NULL REFERENCES leaflets(id) ON DELETE RESTRICT,
+      scope TEXT NOT NULL,
+      copies INTEGER NOT NULL,
+      color INTEGER NOT NULL,
+      sheets INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS print_jobs_scope_created ON print_jobs (scope, created_at);
+    CREATE INDEX IF NOT EXISTS print_jobs_created ON print_jobs (created_at);
   `);
   return db;
 }
