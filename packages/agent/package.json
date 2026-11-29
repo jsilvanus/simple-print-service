@@ -1,0 +1,16 @@
+{
+  "name": "@simple-print/agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SiPSi agent: prints server jobs to a local IPP printer. Outbound connections only; it never listens.",
+  "license": "EUPL-1.2",
+  "type": "module",
+  "main": "./src/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  }
+}
