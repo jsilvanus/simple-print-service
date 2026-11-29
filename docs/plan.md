@@ -56,7 +56,7 @@ Chosen over direct AirPrint/Mopria (no quota, no audit, reopens protocols) and v
 - The UI issues a short-lived phone session when the page is opened. Every print job uses that session.
 - Abuse limits, in layers:
   - Per-phone quota: 10 sheets per hour by default, configurable in the admin UI.
-  - Global hourly cap across all phones and devices, configurable in the admin UI (default value to be chosen).
+  - Global hourly cap across all phones and devices, 60 sheets per hour by default, configurable in the admin UI.
   - Rate limits on the public URL.
 - "Save PDF to phone": the phone downloads the PDF of a leaflet or sheet it selected, within the same quota rules.
 - PDF upload from phones is not part of the phone UI. PDF uploads go only through deacon vouchers (see below). The config flag `SIPSI_PHONE_PDF_UPLOAD` (off) is kept for the voucher path only.
@@ -81,7 +81,7 @@ For people who need to print outside the catalogue (for example low-income membe
 
 ## Open
 
-- Printer model: HP 4202dn or Canon LBP673Cdw II (decide on Finnish toner prices).
+- Printer model: Canon i-SENSYS LBP673Cdw II is the leading choice (A5 duplex in its manual; lower running cost; not yet ordered). HP 4202dn remains an option. Code stays IPP-generic; test fixtures must not assume a vendor.
 - Katrina-tunneli endpoint (placeholder preset until Juha provides it).
-- Voucher policy details (default quota, default expiry) for the deacons; defaults in code are configurable.
-- Global hourly cap default (value to be chosen; configurable).
+- Voucher defaults: 50 sheets, expiring after 30 days (admin-editable, per voucher).
+- Global hourly cap: default 60 sheets per hour across all phones and devices (admin-editable).
