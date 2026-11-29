@@ -39,7 +39,7 @@ This file tracks the order of work.
 
 ## Fixed decisions
 
-- Printer: HP Color LaserJet Pro 4202dn. IPP Everywhere, PDF sent directly. No folding.
+- Printer: **open**. HP Color LaserJet Pro 4202dn or Canon LBP673Cdw II, decided on toner price and supply. The code stays printer-agnostic: IPP Everywhere, PDF sent directly, no folding. Nothing in the code may depend on one model.
 - Agent is host-agnostic: kirkonpi or Pi Zero 2 W. Printer URL from `SIPSI_PRINTER_URL`
   (`ipp://` or `ipps://` only; the agent refuses to start otherwise). No IPs in the repo.
 - Anyone on the premises may print. Default quota 20 sheets per hour per device (tablet or phone), admin-adjustable. (Phone default is 10 sheets per hour; see below.)
@@ -81,6 +81,7 @@ For people who need to print outside the catalogue (for example low-income membe
 
 ## Open
 
+- Printer model: HP 4202dn or Canon LBP673Cdw II (decide on Finnish toner prices).
 - Katrina-tunneli endpoint (placeholder preset until Juha provides it).
 - Voucher policy details (default quota, default expiry) for the deacons; defaults in code are configurable.
 - Global hourly cap default (value to be chosen; configurable).
