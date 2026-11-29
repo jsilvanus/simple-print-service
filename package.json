@@ -2,7 +2,7 @@
   "name": "simple-print-service",
   "version": "0.0.0",
   "private": true,
-  "description": "Print service for parish kiosks: leaflets, church-year sheets and event lists sent to a local IPP printer through an agent.",
+  "description": "SiPSi (Simple Print Service): print service for parish kiosks: leaflets, church-year sheets and event lists sent to a local IPP printer through an agent.",
   "license": "EUPL-1.2",
   "type": "module",
   "engines": {

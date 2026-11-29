@@ -1,4 +1,4 @@
-# simple-print-service: build brief for Haiku threads (2026-11-29)
+# SiPSi (simple-print-service): build brief for Haiku threads (2026-11-29)
 
 Plan doc (source of truth): https://claude.ai/artifact/FrmPSktHEeUMBf6Nvgv6u8
 

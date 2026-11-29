@@ -1,6 +1,6 @@
-# simple-print-service
+# SiPSi (Simple Print Service)
 
-Print service for parish kiosks. Leaflets, church-year sheets and event lists are
+SiPSi (Simple Print Service) is a print service for parish kiosks. Leaflets, church-year sheets and event lists are
 printed on a local IPP printer through a small agent that runs next to the printer.
 
 Status: task 1 (repository skeleton). The plan is in [docs/plan.md](docs/plan.md).
