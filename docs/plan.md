@@ -11,24 +11,27 @@ This file tracks the order of work.
 | Package | Role |
 |---|---|
 | server | Fastify, `/api/v1`, OpenAPI, SQLite (dev) / Postgres (prod), disk or S3 storage, Chromium HTML to PDF generators |
-| kiosk | React + Vite: carousel, gallery, print dialog, printer state, 60 s idle reset |
-| admin | React, Tunnus OIDC: uploads, ordering, job log, supplies, device tokens |
+| kiosk | React + Vite: carousel, gallery, print dialog, printer state, 60 s idle reset, rotating QR code |
+| phone | Web page opened from the QR code; reuses the kiosk endpoints under a phone token (see "Phone printing") |
+| admin | React, Tunnus OIDC: uploads, ordering, job log, supplies, device tokens, vouchers |
 | agent | Outbound WebSocket to the server with a device token; IPP Print-Job, Get-Job-Attributes, Get-Printer-Attributes, supply reporting |
 | sissi-view | React component: tap a slide with a printId to open the print dialog |
 | cli | `sipsi` command |
 
 ## Task order (one PR each)
 
-1. Repo skeleton, CI, this plan.
+1. Repo skeleton, CI, this plan. (Done: PR #1.)
 2. server: schema, OpenAPI, leaflet CRUD, PDF upload, storage adapter.
 3. server: print-job queue, quotas, agent WebSocket protocol, signed PDF links.
 4. agent: IPP client, reconnect, supplies; fake IPP server tests; `docs/AGENT.md` (kirkonpi and Pi Zero 2 W).
 5. admin UI.
 6. kiosk UI.
-7. sissi-view component (needs a small change in simple-smart-signage; ask first).
-8. generators: renderer, church-year sheet, event list connector (Katrina preset, placeholder URL).
-9. cli, Dockerfile, `docs/DEPLOYMENT.md` (handoff only; no VPS deploy from this project).
-10. canva-pieco-app "Tulostettavat" export target (separate repo and thread).
+7. phone UI: QR landing page, phone token, quotas (reuses kiosk endpoints).
+8. sissi-view component (needs a small change in simple-smart-signage; ask first).
+9. generators: renderer, church-year sheet, event list connector (Katrina preset, placeholder URL).
+10. vouchers: issue, PIN entry on phone and kiosk, PDF unlock, audit log (after kiosk and phone work).
+11. cli, Dockerfile, `docs/DEPLOYMENT.md` (handoff only; no VPS deploy from this project).
+12. canva-pieco-app "Tulostettavat" export target (separate repo and thread).
 
 ## Fixed decisions
 
@@ -38,10 +41,32 @@ This file tracks the order of work.
 - Anyone on the premises may print at the kiosk. Default quota 20 sheets per hour per kiosk, admin-adjustable.
 - Kiosk token scope: list leaflets and create print jobs within quota. No upload, no arbitrary PDF.
 - Mass order generator is phase 2.
-- Lockdown checklist: `docs/LOCKDOWN.md` (written with task 9).
-- Phone UI (QR and personal device) reuses the kiosk endpoints; design pending Juha's choice.
+- Lockdown checklist: `docs/LOCKDOWN.md` (written with task 11).
+
+## Phone printing (Option A)
+
+Chosen over direct AirPrint/Mopria (no quota, no audit, reopens protocols) and vendor cloud print (data leaves the premises). Discovery: `/mnt/project-files/print/qr-personal-device-discovery-2026-11-29.md`.
+
+- The kiosk shows a QR code that rotates every 10 minutes. It opens the phone page on the server with a short-lived token; a scanned code expires with its window.
+- The phone page reuses the kiosk endpoints (list leaflets, create print job) under a phone-session token.
+- Quota: 10 sheets per hour per phone by default, configurable in the admin UI.
+- "Save PDF to phone" option: the phone downloads the PDF of a leaflet or sheet it selected, within the same quota rules.
+- PDF upload from phones is not part of the phone page. PDF uploads go only through deacon vouchers (see below). The config flag `SIPSI_PHONE_PDF_UPLOAD` (off) is kept for the voucher path only.
+- Public URL: rate-limited; QR tokens are short-lived and single-purpose.
+- The agent prints as for kiosk jobs; phones never talk to the printer.
+
+## Print vouchers (free-form printing)
+
+For people who need to print outside the kiosk catalogue (for example low-income members, or other approved uses). Issued by deacons.
+
+- A deacon (Tunnus role) issues a voucher in the admin UI: a short code plus PIN, a sheet quota, an expiry (one-time or time-limited).
+- The holder enters code and PIN on the phone page or the kiosk. A valid voucher unlocks PDF upload and any printing within its quota.
+- Store no personal data beyond an optional free-text purpose (GDPR). No names, no member ids.
+- The PIN is stored hashed. Vouchers can be revoked.
+- Every issue, use and revoke goes to an audit log (time, voucher id, device, sheets, job id).
+- Build after the kiosk and phone work (task 10).
 
 ## Open
 
 - Katrina-tunneli endpoint (placeholder preset until Juha provides it).
-- QR and personal-device printing: discovery pending.
+- Voucher policy details (default quota, default expiry) for the deacons; defaults in code are configurable.
