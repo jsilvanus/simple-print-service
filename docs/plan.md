@@ -35,7 +35,7 @@ This file tracks the order of work.
 9. generators: renderer, church-year sheet, event list connector (Katrina preset, placeholder URL).
 10. vouchers: issue, PIN entry on the phone UI and the tablet, PDF unlock, audit log (after the web work).
 11. cli, Dockerfile, `docs/DEPLOYMENT.md` (handoff only; no VPS deploy from this project).
-12. canva-pieco-app "Tulostettavat" export target (separate repo and thread).
+12. canva-pieco-app export target "Esitteiden itsetulostus (Sipsi)" (separate repo and thread; waits for Juha's go).
 
 ## Fixed decisions
 
@@ -78,6 +78,11 @@ For people who need to print outside the catalogue (for example low-income membe
 - The PIN is stored hashed. Vouchers can be revoked.
 - Every issue, use and revoke goes to an audit log (time, voucher id, device, sheets, job id).
 - Build after the web work (task 10).
+
+## Sissi and Canva (Juha 2026-11-29)
+
+- Sissi is a display and entry point, not the SiPSi UI. The phone-first UI is served by the SiPSi server at the sticker URL. A Sissi slide with a printId opens the print dialog (the `sissi-view` component, task 8, which needs a small change in simple-smart-signage; waits for Juha's go).
+- Canva export target name: "Esitteiden itsetulostus (Sipsi)", following the "Target (app)" convention. Task 12, in the canva-pieco-app repo; waits for Juha's go.
 
 ## Open
 
