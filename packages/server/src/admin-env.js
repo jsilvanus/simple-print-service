@@ -25,11 +25,14 @@ export function adminFromEnv(env, { fetchImpl, now, log = () => {} } = {}) {
     return null;
   }
   const publicUrl = new URL(env.SIPSI_PUBLIC_URL);
+  // The app may sit under a path prefix behind Traefik (e.g. /sipsi). Keep it in every redirect.
+  const prefix = publicUrl.pathname.replace(/\/+$/, "");
   const auth = createAdminAuth({
     issuer: env.SIPSI_TUNNUS_ISSUER,
     clientId: env.SIPSI_TUNNUS_CLIENT_ID,
     clientSecret: env.SIPSI_TUNNUS_CLIENT_SECRET,
-    redirectUri: new URL("/admin/callback", publicUrl).toString(),
+    redirectUri: `${publicUrl.origin}${prefix}/api/auth/callback`,
+    basePath: prefix,
     adminGroup: env.SIPSI_ADMIN_GROUP,
     sessionSecret: env.SIPSI_SESSION_SECRET,
     fetchImpl,
@@ -37,6 +40,6 @@ export function adminFromEnv(env, { fetchImpl, now, log = () => {} } = {}) {
   });
   return {
     resolveAdmin: (request) => auth.isAdminSession(readCookie(request.headers.cookie, SESSION_COOKIE)),
-    adminAuth: { auth, secure: publicUrl.protocol === "https:", log },
+    adminAuth: { auth, secure: publicUrl.protocol === "https:", basePath: prefix, log },
   };
 }

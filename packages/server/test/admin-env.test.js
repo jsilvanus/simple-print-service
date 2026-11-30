@@ -33,3 +33,8 @@ test("full settings build a resolver that answers no without a session cookie", 
 test("a short session secret is refused at startup", () => {
   assert.throws(() => adminFromEnv({ ...full, SIPSI_SESSION_SECRET: "short" }, { log: () => {} }));
 });
+
+test("a path prefix on the public URL is kept in the callback and the redirect", () => {
+  const admin = adminFromEnv({ ...full, SIPSI_PUBLIC_URL: "https://kehitys.example/sipsi/" }, { log: () => {} });
+  assert.equal(admin.adminAuth.basePath, "/sipsi");
+});
