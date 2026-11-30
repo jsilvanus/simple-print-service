@@ -13,6 +13,7 @@ import { createDeviceStore } from "./devices.js";
 import { createAgentHub } from "./agent-hub.js";
 import { registerAdminDeviceRoutes } from "./routes/admin-devices.js";
 import { registerAdminPage } from "./routes/admin-page.js";
+import { registerAdminAuthRoutes } from "./routes/admin-auth.js";
 
 export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
 
@@ -28,6 +29,8 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
  * @param {Partial<typeof DEFAULT_LIMITS>} [options.limits]
  * @param {(request: import("fastify").FastifyRequest) => boolean} [options.resolveAdmin]
  *   True for an admin session. Default: nobody, so the admin routes answer 403.
+ * @param {{ auth: object, secure: boolean, log?: (m: string) => void } | null} [options.adminAuth]
+ *   Tunnus sign-in routes (/admin/login, /admin/callback, /admin/logout). Null: none registered.
  * @param {string | null} [options.linkSecret] HMAC key for signed leaflet links (SIPSI_LINK_SECRET). Null disables them.
  */
 export async function buildApp({
@@ -39,6 +42,7 @@ export async function buildApp({
   limits = {},
   linkSecret = null,
   resolveAdmin = () => false,
+  adminAuth = null,
 }) {
   const app = Fastify({ logger, bodyLimit: 64 * 1024 });
 
@@ -78,6 +82,7 @@ export async function buildApp({
 
   app.get("/api/v1/agent/socket", { websocket: true }, (socket) => hub.handle(socket));
   registerAdminDeviceRoutes(app, { devices, resolveAdmin });
+  if (adminAuth) registerAdminAuthRoutes(app, adminAuth);
   registerAdminPage(app);
   app.decorate("sipsi", { devices, jobs, hub });
 

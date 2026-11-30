@@ -1,0 +1,31 @@
+# Admin sign-in (Tunnus)
+
+The admin screen (`/admin`) and the admin API (`/api/v1/admin/*`) open only after a sign-in
+through Tunnus (OpenID Connect, authorization code with PKCE). Without the settings below,
+every admin route answers 403 and the server logs which setting is missing.
+
+## Settings
+
+| Variable | Meaning |
+|---|---|
+| `SIPSI_TUNNUS_ISSUER` | Tunnus issuer URL. Discovery is read from `<issuer>/.well-known/openid-configuration`. |
+| `SIPSI_TUNNUS_CLIENT_ID` | Client id registered for SiPSi in Tunnus. |
+| `SIPSI_TUNNUS_CLIENT_SECRET` | Client secret. Keep it in the environment, never in the repo. |
+| `SIPSI_PUBLIC_URL` | Public origin of the service, e.g. `https://print.example`. The callback is `<origin>/admin/callback`, which must be registered in Tunnus. Use https in production: cookies are `Secure` then. |
+| `SIPSI_ADMIN_GROUP` | Group claim that grants admin. Accounts without it are refused. |
+| `SIPSI_SESSION_SECRET` | HMAC key for the state and session cookies, at least 32 characters. Separate from `SIPSI_LINK_SECRET`. Rotating it signs everyone out. |
+| `SIPSI_LINK_SECRET` | HMAC key for signed leaflet links (optional). |
+
+## Flow
+
+1. `GET /admin/login` sets a 10-minute state cookie (state, nonce, PKCE verifier, signed) and redirects to Tunnus.
+2. Tunnus redirects to `GET /admin/callback?code&state`. The state must match the cookie. The code is exchanged at the token endpoint, the ID token is checked (RS256 signature against the issuer's JWKS, issuer, audience, expiry, nonce) and the group claim must contain `SIPSI_ADMIN_GROUP`.
+3. On success the browser gets `sipsi_admin`, a signed `HttpOnly`, `SameSite=Lax` session cookie valid for 8 hours, and is sent to `/admin`.
+4. `POST /admin/logout` clears it.
+
+Failures are logged with the reason and answered with a plain 403; the response never says why.
+
+## Status
+
+Built and tested against a fake issuer only (`packages/server/test/admin-auth.test.js`). Not yet
+checked against the real Tunnus issuer or client registration.
