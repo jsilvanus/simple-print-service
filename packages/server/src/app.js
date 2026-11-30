@@ -30,7 +30,7 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
  * @param {(request: import("fastify").FastifyRequest) => boolean} [options.resolveAdmin]
  *   True for an admin session. Default: nobody, so the admin routes answer 403.
  * @param {{ auth: object, secure: boolean, basePath?: string, log?: (m: string) => void } | null} [options.adminAuth]
- *   Tunnus sign-in routes (/admin/login, /admin/callback, /admin/logout). Null: none registered.
+ *   Tunnus sign-in routes (/admin/login, /api/auth/callback, /admin/logout). Null: none registered.
  * @param {string | null} [options.linkSecret] HMAC key for signed leaflet links (SIPSI_LINK_SECRET). Null disables them.
  */
 export async function buildApp({

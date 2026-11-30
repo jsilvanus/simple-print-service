@@ -31,7 +31,7 @@ export function adminFromEnv(env, { fetchImpl, now, log = () => {} } = {}) {
     issuer: env.SIPSI_TUNNUS_ISSUER,
     clientId: env.SIPSI_TUNNUS_CLIENT_ID,
     clientSecret: env.SIPSI_TUNNUS_CLIENT_SECRET,
-    redirectUri: `${publicUrl.origin}${prefix}/admin/callback`,
+    redirectUri: `${publicUrl.origin}${prefix}/api/auth/callback`,
     basePath: prefix,
     adminGroup: env.SIPSI_ADMIN_GROUP,
     sessionSecret: env.SIPSI_SESSION_SECRET,

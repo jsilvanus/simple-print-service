@@ -64,7 +64,7 @@ function makeAuth(fetchImpl, extra = {}) {
     issuer: ISSUER,
     clientId: CLIENT,
     clientSecret: "client-secret",
-    redirectUri: "https://print.example/admin/callback",
+    redirectUri: "https://print.example/api/auth/callback",
     adminGroup: "sipsi-admin",
     sessionSecret: SECRET,
     fetchImpl,
@@ -118,7 +118,7 @@ test("full sign-in opens the admin routes; the session cookie is required", asyn
 
   const back = await app.inject({
     method: "GET",
-    url: `/admin/callback?code=abc&state=${state}`,
+    url: `/api/auth/callback?code=abc&state=${state}`,
     headers: { cookie: `${STATE_COOKIE}=${stateCookie}` },
   });
   assert.equal(back.statusCode, 302);
@@ -145,7 +145,7 @@ test("an account outside the admin group gets no session", async () => {
   const stateCookie = setCookieValue(login, STATE_COOKIE);
   const back = await app.inject({
     method: "GET",
-    url: `/admin/callback?code=abc&state=${location.searchParams.get("state")}`,
+    url: `/api/auth/callback?code=abc&state=${location.searchParams.get("state")}`,
     headers: { cookie: `${STATE_COOKIE}=${stateCookie}` },
   });
   assert.equal(back.statusCode, 403);
@@ -160,7 +160,7 @@ test("a callback whose state does not match the cookie is refused", async () => 
   const stateCookie = setCookieValue(login, STATE_COOKIE);
   const back = await app.inject({
     method: "GET",
-    url: "/admin/callback?code=abc&state=wrong",
+    url: "/api/auth/callback?code=abc&state=wrong",
     headers: { cookie: `${STATE_COOKIE}=${stateCookie}` },
   });
   assert.equal(back.statusCode, 403);

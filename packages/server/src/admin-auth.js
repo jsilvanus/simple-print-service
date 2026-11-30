@@ -93,7 +93,7 @@ export function verifyIdToken(jwt, expect) {
  * @param {string} options.issuer           Tunnus issuer URL (SIPSI_TUNNUS_ISSUER), no trailing slash needed
  * @param {string} options.clientId         SIPSI_TUNNUS_CLIENT_ID
  * @param {string} options.clientSecret     SIPSI_TUNNUS_CLIENT_SECRET
- * @param {string} options.redirectUri      Absolute callback URL, e.g. https://host/admin/callback
+ * @param {string} options.redirectUri      Absolute callback URL, e.g. https://host/api/auth/callback
  * @param {string} options.adminGroup       Group claim that grants admin (SIPSI_ADMIN_GROUP)
  * @param {string} options.sessionSecret    HMAC key for cookies (SIPSI_SESSION_SECRET, >= 32 chars)
  * @param {number} [options.sessionTtlSeconds]
