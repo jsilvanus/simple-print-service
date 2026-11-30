@@ -10,6 +10,35 @@ export const openapiDocument = {
     description: "SiPSi (Simple Print Service): leaflet library and print API.",
   },
   paths: {
+    "/api/v1/admin/devices": {
+      get: {
+        summary: "List print agent devices (admin)",
+        responses: {
+          200: { description: "Devices", content: { "application/json": { schema: { type: "object", properties: { items: { type: "array", items: { $ref: "#/components/schemas/Device" } } } } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+      post: {
+        summary: "Create a device token (admin); the token is returned once",
+        requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 64 } } } } } },
+        responses: {
+          201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/DeviceCreated" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/devices/{id}/revoke": {
+      post: {
+        summary: "Revoke a device token (admin); the device can no longer connect",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          200: { description: "Revoked", content: { "application/json": { schema: { $ref: "#/components/schemas/Device" } } } },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/health": {
       get: {
         summary: "Health check",
@@ -179,6 +208,26 @@ export const openapiDocument = {
           leafletId: { type: "string", format: "uuid" },
           copies: { type: "integer", minimum: 1, maximum: 10, default: 1 },
           color: { type: "boolean", default: true },
+        },
+      },
+      Device: {
+        type: "object",
+        required: ["id", "name", "createdAt"],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          name: { type: "string", maxLength: 64 },
+          createdAt: { type: "string" },
+          revokedAt: { type: ["string", "null"] },
+          lastSeenAt: { type: ["string", "null"] },
+          supplies: { type: ["object", "null"], description: "Latest report from the agent: printer state and markers" },
+        },
+      },
+      DeviceCreated: {
+        type: "object",
+        required: ["device", "token"],
+        properties: {
+          device: { $ref: "#/components/schemas/Device" },
+          token: { type: "string", description: "Shown once. Only its hash is stored." },
         },
       },
       Error: {
