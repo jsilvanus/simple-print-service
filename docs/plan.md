@@ -29,7 +29,7 @@ This file tracks the order of work.
 3. server: print-job queue, quotas (per phone, per device, global hourly cap), agent WebSocket protocol, signed PDF links, sticker URL and phone sessions.
 4. agent: IPP client, reconnect, supplies; fake IPP server tests; `docs/AGENT.md` (kirkonpi and Pi Zero 2 W).
 5. admin UI.
-6. web: phone-first UI at the sticker URL (carousel, gallery, print dialog, quotas, "Save PDF to phone").
+6. web: phone-first UI at the sticker URL (carousel, gallery, print dialog, quotas, "Save PDF to phone", high contrast and big text toggles, WCAG 2.2 AA).
 7. web: optional tablet kiosk mode on the same UI (idle reset 60 s, no sign-in needed).
 8. sissi-view component (needs a small change in simple-smart-signage; ask first).
 9. generators: renderer, church-year sheet, event list connector (Katrina preset, placeholder URL).
@@ -61,6 +61,14 @@ Chosen over direct AirPrint/Mopria (no quota, no audit, reopens protocols) and v
 - "Save PDF to phone": the phone downloads the PDF of a leaflet or sheet it selected, within the same quota rules.
 - PDF upload from phones is not part of the phone UI. PDF uploads go only through deacon vouchers (see below). The config flag `SIPSI_PHONE_PDF_UPLOAD` (off) is kept for the voucher path only.
 - The agent prints as for every job; phones never talk to the printer.
+
+### Phone UI layout and accessibility (Juha 2026-11-30)
+
+- **Landing view:** a leaflet carousel in the middle. Accessibility toggles across the top. A button at the bottom opens the gallery of leaflets and sheets.
+- **Accessibility toggles:** high contrast mode and big text mode. Both are toggled from the landing view and remembered per device (local storage, with a fallback when storage is blocked).
+- **Carousel:** keyboard usable, with previous and next controls. Auto-advance is off by default and must be pausable.
+- **Standard:** WCAG 2.2 AA. Use semantic markup, ARIA only where needed, visible focus, and no motion-only cues.
+- **Print dialog:** the same component is used by the phone UI and by the Sissi entry (task 8). Keep it consistent with the Sissi accessibility work, which another thread audits.
 
 ## Tablet kiosk mode (optional)
 
