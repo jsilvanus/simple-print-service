@@ -70,6 +70,18 @@ Admin screen additions: a "Services" panel (read-only list of clients that have 
 - Sissi: the `sissi-view` component (task 8) is for people. A Sissi **server-side** automation (print this sheet when slide X shows) is a different path and would use a service client; it waits until Juha decides whether Sissi should print by itself at all.
 - Pi side: piprogram or pitimer read the secret from the Pi env (not in the repo, same as other secrets). No IPs or hostnames in any repo.
 
+### 3.8 Per-printer scopes (Juha 2026-11-30)
+
+SiPSi today has one printer, reached through one agent device token. To allow several (church hall, office, a second site), a printer becomes a first-class row (`printers`: id, name, agent device token, enabled) and a job names its printer (`printerId`, default the single or default printer).
+
+- **Scope format:** `<action>:<printer>`, for example `print:submit:hall`, `print:read:office`. `print:submit:*` means every printer. Printer ids are short lowercase slugs (`[a-z0-9-]`, max 32). The plain `print:submit` of 3.2 is shorthand for `print:submit:*`.
+- **Why not one resource per printer:** a token has one audience, so one client would need one token per printer. Scopes keep one token and one discovery entry; the printer list is read from the SiPSi API (`print:read`) or the entry's `metadata.printers`.
+- **Check:** `POST /jobs` requires `print:submit:<job's printer>` or `print:submit:*`. A job for another printer is 403.
+- **Quotas, audit and leaflet allow-list** gain the printer: limits per service client and per printer, a global cap per printer (each printer has its own paper and toner), `audit_log.printer_id`, and `serviceAllowed` can be set per leaflet and printer (for example the A5 leaflet only on the hall printer).
+- **Discovery:** one `print` entry for the SiPSi server; per-printer state (ok, paper out, offline) in `metadata.printers[]`.
+- **Tunnus dependency:** the scope check in Tunnus must accept the pattern `print:<action>:<printer-slug>` and `*`, not a fixed list. This is what answer 1 (configurable scopes) needs: the deploy config declares scope patterns, and the client record lists concrete scopes. Needs a Tunnus change beyond the `print:*` PR: pattern-based service scopes, validated on client create, put, patch and `CLIENTS_FILE`.
+- **Agents:** unchanged apart from one device token per printer (an agent serves one printer).
+
 ## 4. Security notes
 
 - Tokens carry no user claims, so a service can never act as a person. A person's token can never carry `print:*` (Tunnus strips service scopes from user tokens).
@@ -80,7 +92,7 @@ Admin screen additions: a "Services" panel (read-only list of clients that have 
 
 ## 5. Order of work
 
-1. Tunnus: `print:*` scopes and `print` service type (small PR in `jsilvanus/tunnus`; blocked on question 1).
+1. Tunnus: configurable service scope patterns (including `print:<action>:<printer>` and `*`) and the `print` service type (PR in `jsilvanus/tunnus`).
 2. SiPSi: audit table and actor column (shared with vouchers).
 3. SiPSi: bearer verification via `createTokenVerifier`, `service:<id>` scope, scope checks, `serviceAllowed`, `Idempotency-Key`.
 4. SiPSi: service quotas (per client, daily, reserved phone share) and 429 `Retry-After`.
@@ -91,12 +103,11 @@ Admin screen additions: a "Services" panel (read-only list of clients that have 
 
 Tests as in the Tunnus PR: fake issuer with real RS256 keys, refused audience, expired, wrong scope, user-token-with-`client_id` refused, quota arithmetic for mixed phone and service load, idempotent retry, audit rows.
 
-## 6. Open questions for Juha
+## 6. Decisions and open questions
 
-1. Tunnus scope list: keep the fixed list and add `print:*` by hand each time, or let the deploy config declare allowed service scopes?
-2. Which caller first: Sissi automation, pitimer, piprogram or saarnavideo? Suggestion: pitimer or a script, since Sissi is a display for people.
-3. Should services be limited to leaflets flagged `serviceAllowed` (suggested), or all catalogue leaflets?
-4. Limits: 30 sheets per hour and 100 per day per service, services together at most 40 of the 60 hourly cap. OK, or different?
-5. Should a service job be allowed in colour by default, given toner price, or black and white unless the caller asks?
-6. Audit retention: 90 days fine?
-7. Should an admin be able to deny a client immediately (deny list), or is the 10 minute token lifetime enough?
+Decided by Juha 2026-11-30: (1) scope list is configurable; (3) services limited to leaflets flagged `serviceAllowed`; (4) limits 30/hour, 100/day per service, services together at most 40 of the 60 global hourly cap; (5) colour by default, configurable; (6) audit retention 90 days; (7) the 10 minute token lifetime is enough, no deny list. Per-printer scopes: wanted, see 3.8.
+
+Open:
+- (2) Which caller goes first: unclear. Suggestion: pitimer or a script.
+- Are the per-service limits per printer or across all printers? Suggestion: per service across printers, plus a global cap per printer.
+- Is a second printer actually planned, or is this future-proofing? If future only, build the scope format now and the `printers` table with the second printer.
