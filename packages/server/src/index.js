@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { buildApp, DEFAULT_MAX_PDF_BYTES } from "./app.js";
 import { openDatabase } from "./db.js";
+import { adminFromEnv } from "./admin-env.js";
 import { LocalStorage } from "./storage.js";
 
 // Environment (SIPSI_ prefix). No IPs or secrets are defaulted in the repo.
@@ -9,10 +10,23 @@ const dataDir = process.env.SIPSI_DATA_DIR ?? "./data";
 const port = Number(process.env.SIPSI_PORT ?? 3000);
 const host = process.env.SIPSI_HOST ?? "127.0.0.1";
 const maxPdfBytes = Number(process.env.SIPSI_MAX_PDF_BYTES ?? DEFAULT_MAX_PDF_BYTES);
+const linkSecret = process.env.SIPSI_LINK_SECRET || null;
 
 mkdirSync(dataDir, { recursive: true });
 const db = openDatabase(process.env.SIPSI_DATABASE ?? join(dataDir, "sipsi.sqlite"));
 const storage = new LocalStorage(join(dataDir, "media"));
-const app = await buildApp({ db, storage, maxPdfBytes, logger: true });
+
+// Admin sign-in (Tunnus). Without the settings, every admin route answers 403.
+const admin = adminFromEnv(process.env, { log: (message) => console.warn(`[sipsi] ${message}`) });
+
+const app = await buildApp({
+  db,
+  storage,
+  maxPdfBytes,
+  linkSecret,
+  logger: true,
+  resolveAdmin: admin?.resolveAdmin,
+  adminAuth: admin?.adminAuth ?? null,
+});
 
 await app.listen({ port, host });
