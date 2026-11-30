@@ -33,9 +33,9 @@ function cookieHeader(name, value, { maxAge, secure }) {
  * Admin sign-in routes. Login starts at GET /admin/login, Tunnus sends the browser back to
  * GET /admin/callback, and POST /admin/logout clears the session. Nothing else is affected.
  * @param {import("fastify").FastifyInstance} app
- * @param {{ auth: ReturnType<import("../admin-auth.js").createAdminAuth>, secure: boolean, log?: (message: string) => void }} deps
+ * @param {{ auth: ReturnType<import("../admin-auth.js").createAdminAuth>, secure: boolean, basePath?: string, log?: (message: string) => void }} deps
  */
-export function registerAdminAuthRoutes(app, { auth, secure, log = () => {} }) {
+export function registerAdminAuthRoutes(app, { auth, secure, basePath = "", log = () => {} }) {
   app.get("/admin/login", async (request, reply) => {
     const { location, stateCookie } = await auth.beginLogin();
     reply.header("set-cookie", cookieHeader(STATE_COOKIE, stateCookie, { maxAge: 600, secure }));
@@ -61,7 +61,7 @@ export function registerAdminAuthRoutes(app, { auth, secure, log = () => {} }) {
       cookieHeader(SESSION_COOKIE, result.sessionCookie, { maxAge, secure }),
       cookieHeader(STATE_COOKIE, "", { maxAge: 0, secure }),
     ]);
-    return reply.code(302).header("location", "/admin").send();
+    return reply.code(302).header("location", `${basePath}/admin`).send();
   });
 
   app.post("/admin/logout", async (request, reply) => {
