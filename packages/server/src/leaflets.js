@@ -3,6 +3,15 @@ import { HttpError } from "./errors.js";
 
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 2000;
+const VALID_SIDES = new Set(["one-sided", "two-sided-long-edge", "two-sided-short-edge"]);
+
+function checkSides(value, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" || !VALID_SIDES.has(value)) {
+    throw new HttpError(400, "sides must be one-sided, two-sided-long-edge, or two-sided-short-edge");
+  }
+  return value;
+}
 
 /** @returns {string} ISO timestamp without a trailing Z (matches the other SiPSi times). */
 function now() {
@@ -20,6 +29,7 @@ export function toLeafletDto(row) {
     description: row.description,
     hasPdf: row.storage_key != null,
     sizeBytes: row.size_bytes ?? null,
+    sides: row.sides || "one-sided",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -51,9 +61,9 @@ export function createLeafletStore({ db, storage }) {
   const selectAll = db.prepare("SELECT * FROM leaflets ORDER BY created_at, id");
   const selectOne = db.prepare("SELECT * FROM leaflets WHERE id = ?");
   const insert = db.prepare(
-    "INSERT INTO leaflets (id, title, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO leaflets (id, title, description, sides, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
   );
-  const updateMeta = db.prepare("UPDATE leaflets SET title = ?, description = ?, updated_at = ? WHERE id = ?");
+  const updateMeta = db.prepare("UPDATE leaflets SET title = ?, description = ?, sides = ?, updated_at = ? WHERE id = ?");
   const updateFile = db.prepare(
     "UPDATE leaflets SET storage_key = ?, size_bytes = ?, updated_at = ? WHERE id = ?",
   );
@@ -86,9 +96,10 @@ export function createLeafletStore({ db, storage }) {
       const input = body ?? {};
       const title = checkText(input.title, { field: "title", max: MAX_TITLE, required: true });
       const description = checkText(input.description, { field: "description", max: MAX_DESCRIPTION, required: false }) ?? "";
+      const sides = checkSides(input.sides, "one-sided");
       const id = randomUUID();
       const stamp = now();
-      insert.run(id, title, description, stamp, stamp);
+      insert.run(id, title, description, sides, stamp, stamp);
       return toLeafletDto(requireRow(id));
     },
 
@@ -100,7 +111,8 @@ export function createLeafletStore({ db, storage }) {
       if (title.length === 0) throw new HttpError(400, "title must not be empty");
       const description =
         checkText(input.description, { field: "description", max: MAX_DESCRIPTION, required: false }) ?? row.description;
-      updateMeta.run(title, description, now(), id);
+      const sides = checkSides(input.sides, row.sides || "one-sided");
+      updateMeta.run(title, description, sides, now(), id);
       return toLeafletDto(requireRow(id));
     },
 

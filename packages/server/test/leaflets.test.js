@@ -101,3 +101,25 @@ test("unknown routes answer JSON 404", async () => {
   assert.equal(r.statusCode, 404);
   assert.deepEqual(r.json(), { error: "not found" });
 });
+
+test("leaflet sides defaults to one-sided and validates folded two-sided-short-edge", async () => {
+  const { app } = await makeTestApp();
+  const def = await app.inject({ method: "POST", url: "/api/v1/leaflets", payload: { title: "Single" } });
+  assert.equal(def.statusCode, 201);
+  assert.equal(def.json().sides, "one-sided");
+
+  const folded = await app.inject({
+    method: "POST",
+    url: "/api/v1/leaflets",
+    payload: { title: "Folded", sides: "two-sided-short-edge" },
+  });
+  assert.equal(folded.statusCode, 201);
+  assert.equal(folded.json().sides, "two-sided-short-edge");
+
+  const bad = await app.inject({
+    method: "POST",
+    url: "/api/v1/leaflets",
+    payload: { title: "Bad", sides: "booklet-magic" },
+  });
+  assert.equal(bad.statusCode, 400);
+});

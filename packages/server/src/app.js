@@ -65,6 +65,16 @@ export async function buildApp({
 
   app.setNotFoundHandler((request, reply) => reply.code(404).send({ error: "not found" }));
 
+  app.addHook("onRequest", async (request, reply) => {
+    if (!request.url.startsWith("/api/v1/")) return;
+    reply.header("Access-Control-Allow-Origin", "*");
+    reply.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept");
+    if (request.method === "OPTIONS") {
+      return reply.code(204).send();
+    }
+  });
+
   app.get("/api/v1/health", async () => ({ status: "ok" }));
   app.get("/api/v1/openapi.json", async () => openapiDocument);
 

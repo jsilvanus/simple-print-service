@@ -36,7 +36,7 @@ export function createJobStore({ db, quota, leaflets, onCreated = () => {} }) {
   const selectOne = db.prepare("SELECT * FROM print_jobs WHERE id = ?");
   const selectForScope = db.prepare("SELECT * FROM print_jobs WHERE scope = ? ORDER BY created_at DESC, id LIMIT 100");
   const selectQueued = db.prepare(
-    "SELECT id, leaflet_id, copies, color FROM print_jobs WHERE status = 'QUEUED' ORDER BY created_at, id LIMIT 50",
+    "SELECT print_jobs.id, print_jobs.leaflet_id, print_jobs.copies, print_jobs.color, leaflets.sides FROM print_jobs JOIN leaflets ON leaflets.id = print_jobs.leaflet_id WHERE print_jobs.status = 'QUEUED' ORDER BY print_jobs.created_at, print_jobs.id LIMIT 50",
   );
   const setStatus = db.prepare("UPDATE print_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?");
 
@@ -93,7 +93,13 @@ export function createJobStore({ db, quota, leaflets, onCreated = () => {} }) {
       return selectQueued
         .all()
         .filter((row) => !exclude.has(row.id))
-        .map((row) => ({ id: row.id, leafletId: row.leaflet_id, copies: row.copies, color: row.color === 1 }));
+        .map((row) => ({
+          id: row.id,
+          leafletId: row.leaflet_id,
+          copies: row.copies,
+          color: row.color === 1,
+          sides: row.sides || "one-sided",
+        }));
     },
 
     /** @param {string} scope */

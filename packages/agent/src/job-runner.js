@@ -90,6 +90,7 @@ export function createJobRunner({
         copies,
         color: message.color !== false,
         duplex: message.duplex === true,
+        sides: typeof message.sides === "string" ? message.sides : undefined,
       });
     } catch (error) {
       return fail(error instanceof Error ? error.message : "printer rejected the job");

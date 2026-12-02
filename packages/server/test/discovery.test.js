@@ -1,0 +1,65 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildSipsiDiscoveryPayload, startDiscoveryRegistration } from "../src/discovery.js";
+import { makeTestApp } from "./helpers.js";
+
+test("buildSipsiDiscoveryPayload builds print service with pdf_standard A4 export target", () => {
+  const payload = buildSipsiDiscoveryPayload({
+    publicUrl: "https://kehitys.riihimaenseurakunta.fi/sipsi/",
+    clientId: "sipsi",
+  });
+  assert.equal(payload.id, "sipsi");
+  assert.equal(payload.type, "print");
+  assert.equal(payload.endpoint_url, "https://kehitys.riihimaenseurakunta.fi/sipsi");
+  assert.deepEqual(payload.capabilities, ["print_leaflet", "export_target"]);
+  assert.equal(payload.metadata.export_targets.length, 1);
+  assert.deepEqual(payload.metadata.export_targets[0], {
+    id: "sipsi-leaflets",
+    name: "Esitteiden itsetulostus (Sipsi)",
+    category: "print",
+    formats: ["pdf_standard"],
+    document_size: "a4",
+    multi_page: false,
+    ingest: {
+      path: "/api/v1/leaflets",
+      method: "POST",
+      content_type: "application/json",
+    },
+  });
+});
+
+test("startDiscoveryRegistration registers with Tunnus and deregisters on stop", async () => {
+  const calls = [];
+  const controller = startDiscoveryRegistration({
+    tunnusUrl: "https://tunnus.example",
+    clientId: "sipsi",
+    clientSecret: "secret",
+    publicUrl: "https://sipsi.example",
+    heartbeatIntervalMs: 0,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), method: init.method, headers: init.headers });
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+
+  await controller.ready;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, "PUT");
+  assert.equal(calls[0].url, "https://tunnus.example/api/v1/discovery/services/sipsi");
+  assert.match(calls[0].headers.Authorization, /^Basic /);
+
+  await controller.stop();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].method, "DELETE");
+});
+
+test("CORS preflight and headers are present on /api/v1/leaflets for Canva", async () => {
+  const { app } = await makeTestApp();
+  const res = await app.inject({
+    method: "OPTIONS",
+    url: "/api/v1/leaflets",
+  });
+  assert.equal(res.statusCode, 204);
+  assert.equal(res.headers["access-control-allow-origin"], "*");
+  assert.match(res.headers["access-control-allow-methods"], /PUT/);
+});

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { buildApp, DEFAULT_MAX_PDF_BYTES } from "./app.js";
 import { openDatabase } from "./db.js";
 import { adminFromEnv } from "./admin-env.js";
+import { startDiscoveryRegistration } from "./discovery.js";
 import { LocalStorage } from "./storage.js";
 
 // Environment (SIPSI_ prefix). No IPs or secrets are defaulted in the repo.
@@ -30,3 +31,28 @@ const app = await buildApp({
 });
 
 await app.listen({ port, host });
+
+let discovery = null;
+if (
+  process.env.SIPSI_TUNNUS_ISSUER &&
+  process.env.SIPSI_TUNNUS_CLIENT_ID &&
+  process.env.SIPSI_TUNNUS_CLIENT_SECRET &&
+  process.env.SIPSI_PUBLIC_URL
+) {
+  discovery = startDiscoveryRegistration({
+    tunnusUrl: process.env.SIPSI_TUNNUS_ISSUER,
+    clientId: process.env.SIPSI_TUNNUS_CLIENT_ID,
+    clientSecret: process.env.SIPSI_TUNNUS_CLIENT_SECRET,
+    publicUrl: process.env.SIPSI_PUBLIC_URL,
+    serviceId: process.env.SIPSI_DISCOVERY_SERVICE_ID || "sipsi",
+    serviceName: process.env.SIPSI_DISCOVERY_SERVICE_NAME || "Esitteiden itsetulostus (Sipsi)",
+    venue: process.env.SIPSI_DISCOVERY_VENUE || "parish-wide",
+    log: (message) => console.log(`[sipsi] ${message}`),
+  });
+}
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    void Promise.resolve(discovery?.stop()).finally(() => process.exit(0));
+  });
+}

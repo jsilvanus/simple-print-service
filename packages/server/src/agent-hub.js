@@ -45,7 +45,8 @@ export function createAgentHub({
         pdfUrl: `/api/v1/signed/leaflets/${next.leafletId}?exp=${expires}&sig=${sig}`,
         copies: next.copies,
         color: next.color,
-        duplex: false,
+        duplex: Boolean(next.sides && next.sides !== "one-sided"),
+        sides: next.sides || "one-sided",
       });
       conn.inFlight.add(next.id);
       sent.set(next.id, conn);

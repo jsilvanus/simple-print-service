@@ -150,13 +150,14 @@ export const openapiDocument = {
     schemas: {
       Leaflet: {
         type: "object",
-        required: ["id", "title", "description", "hasPdf", "sizeBytes", "createdAt", "updatedAt"],
+        required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "createdAt", "updatedAt"],
         properties: {
           id: { type: "string", format: "uuid" },
           title: { type: "string", maxLength: 200 },
           description: { type: "string", maxLength: 2000 },
           hasPdf: { type: "boolean" },
           sizeBytes: { type: ["integer", "null"] },
+          sides: { type: "string", enum: ["one-sided", "two-sided-long-edge", "two-sided-short-edge"], default: "one-sided" },
           createdAt: { type: "string" },
           updatedAt: { type: "string" },
         },
@@ -172,6 +173,7 @@ export const openapiDocument = {
         properties: {
           title: { type: "string", minLength: 1, maxLength: 200 },
           description: { type: "string", maxLength: 2000 },
+          sides: { type: "string", enum: ["one-sided", "two-sided-long-edge", "two-sided-short-edge"], default: "one-sided" },
         },
       },
       LeafletPatch: {
@@ -179,6 +181,7 @@ export const openapiDocument = {
         properties: {
           title: { type: "string", minLength: 1, maxLength: 200 },
           description: { type: "string", maxLength: 2000 },
+          sides: { type: "string", enum: ["one-sided", "two-sided-long-edge", "two-sided-short-edge"] },
         },
       },
       Job: {

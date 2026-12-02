@@ -146,13 +146,19 @@ export function createIppClient({ printerUrl, fetchImpl = fetch, timeoutMs = 30_
 
     /**
      * Sends one PDF. Returns the printer's job id.
-     * @param {{ pdf: Buffer, jobName: string, copies?: number, color?: boolean, duplex?: boolean }} job
+     * @param {{ pdf: Buffer, jobName: string, copies?: number, color?: boolean, duplex?: boolean, sides?: string }} job
      * @returns {Promise<{ jobId: number, state: string }>}
      */
-    async printJob({ pdf, jobName, copies = 1, color = true, duplex = false }) {
+    async printJob({ pdf, jobName, copies = 1, color = true, duplex = false, sides = undefined }) {
       if (!Buffer.isBuffer(pdf) || pdf.subarray(0, 5).toString("latin1") !== "%PDF-") {
         throw new IppError("only PDF documents can be printed");
       }
+      const ippSides =
+        sides === "one-sided" || sides === "two-sided-long-edge" || sides === "two-sided-short-edge"
+          ? sides
+          : duplex
+            ? "two-sided-long-edge"
+            : "one-sided";
       const response = await send(
         encodeRequest({
           operation: OP.PRINT_JOB,
@@ -170,7 +176,7 @@ export function createIppClient({ printerUrl, fetchImpl = fetch, timeoutMs = 30_
               attributes: [
                 attr.integer("copies", copies),
                 attr.keyword("print-color-mode", color ? "color" : "monochrome"),
-                attr.keyword("sides", duplex ? "two-sided-long-edge" : "one-sided"),
+                attr.keyword("sides", ippSides),
               ],
             },
           ],

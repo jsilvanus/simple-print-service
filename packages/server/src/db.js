@@ -16,6 +16,7 @@ export function openDatabase(file = ":memory:") {
       description TEXT NOT NULL DEFAULT '',
       storage_key TEXT,
       size_bytes INTEGER,
+      sides TEXT NOT NULL DEFAULT 'one-sided',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -44,5 +45,9 @@ export function openDatabase(file = ":memory:") {
     CREATE INDEX IF NOT EXISTS print_jobs_scope_created ON print_jobs (scope, created_at);
     CREATE INDEX IF NOT EXISTS print_jobs_created ON print_jobs (created_at);
   `);
+  const cols = db.prepare("PRAGMA table_info(leaflets)").all();
+  if (!cols.some((c) => c.name === "sides")) {
+    db.exec("ALTER TABLE leaflets ADD COLUMN sides TEXT NOT NULL DEFAULT 'one-sided'");
+  }
   return db;
 }
