@@ -9,6 +9,7 @@ RUN pnpm install --frozen-lockfile \
  && pnpm --filter @simple-print/server deploy --prod --legacy /out
 
 FROM node:24-alpine
+RUN apk add --no-cache poppler-utils
 ENV NODE_ENV=production \
     SIPSI_DATA_DIR=/data \
     SIPSI_HOST=0.0.0.0 \

@@ -43,6 +43,8 @@ export async function buildApp({
   linkSecret = null,
   resolveAdmin = () => false,
   adminAuth = null,
+  verifyBearer = null,
+  pdfRenderer = undefined,
 }) {
   const app = Fastify({ logger, bodyLimit: 64 * 1024 });
 
@@ -78,8 +80,8 @@ export async function buildApp({
   app.get("/api/v1/health", async () => ({ status: "ok" }));
   app.get("/api/v1/openapi.json", async () => openapiDocument);
 
-  const store = createLeafletStore({ db, storage });
-  registerLeafletRoutes(app, { store, maxPdfBytes });
+  const store = createLeafletStore({ db, storage, pdfRenderer });
+  registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer });
 
   const quota = createQuota(db, { ...DEFAULT_LIMITS, ...limits });
   const devices = createDeviceStore({ db });

@@ -48,6 +48,10 @@ export const openapiDocument = {
     "/api/v1/leaflets": {
       get: {
         summary: "List leaflets",
+        parameters: [
+          { name: "includeInactive", in: "query", schema: { type: "boolean" } },
+          { name: "q", in: "query", schema: { type: "string" } },
+        ],
         responses: { 200: { description: "Leaflet list", content: { "application/json": { schema: { $ref: "#/components/schemas/LeafletList" } } } } },
       },
       post: {
@@ -81,6 +85,29 @@ export const openapiDocument = {
         summary: "Delete a leaflet and its PDF",
         responses: {
           204: { description: "Deleted" },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/leaflets/{id}/thumbnail": {
+      parameters: [{ $ref: "#/components/parameters/LeafletId" }],
+      get: {
+        summary: "Download page 1 PNG thumbnail",
+        responses: {
+          200: { description: "PNG thumbnail", content: { "image/png": { schema: { type: "string", format: "binary" } } } },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/leaflets/{id}/pages/{page}/image": {
+      parameters: [
+        { $ref: "#/components/parameters/LeafletId" },
+        { name: "page", in: "path", required: true, schema: { type: "integer", minimum: 1 } },
+      ],
+      get: {
+        summary: "Render a 1-based PDF page as PNG",
+        responses: {
+          200: { description: "PNG page image", content: { "image/png": { schema: { type: "string", format: "binary" } } } },
           404: { $ref: "#/components/responses/Error" },
         },
       },
@@ -150,7 +177,7 @@ export const openapiDocument = {
     schemas: {
       Leaflet: {
         type: "object",
-        required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "createdAt", "updatedAt"],
+        required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "enableOn", "disableOn", "isActive", "createdAt", "updatedAt"],
         properties: {
           id: { type: "string", format: "uuid" },
           title: { type: "string", maxLength: 200 },
@@ -158,6 +185,9 @@ export const openapiDocument = {
           hasPdf: { type: "boolean" },
           sizeBytes: { type: ["integer", "null"] },
           sides: { type: "string", enum: ["one-sided", "two-sided-long-edge", "two-sided-short-edge"], default: "one-sided" },
+          enableOn: { type: ["string", "null"], description: "ISO date or datetime when the leaflet becomes active" },
+          disableOn: { type: ["string", "null"], description: "ISO date or datetime when the leaflet expires" },
+          isActive: { type: "boolean" },
           createdAt: { type: "string" },
           updatedAt: { type: "string" },
         },
@@ -174,6 +204,9 @@ export const openapiDocument = {
           title: { type: "string", minLength: 1, maxLength: 200 },
           description: { type: "string", maxLength: 2000 },
           sides: { type: "string", enum: ["one-sided", "two-sided-long-edge", "two-sided-short-edge"], default: "one-sided" },
+          enableOn: { type: ["string", "null"] },
+          disableOn: { type: ["string", "null"] },
+          designId: { type: ["string", "null"], pattern: "^[A-Za-z0-9_-]{3,64}$" },
         },
       },
       LeafletPatch: {
@@ -182,6 +215,9 @@ export const openapiDocument = {
           title: { type: "string", minLength: 1, maxLength: 200 },
           description: { type: "string", maxLength: 2000 },
           sides: { type: "string", enum: ["one-sided", "two-sided-long-edge", "two-sided-short-edge"] },
+          enableOn: { type: ["string", "null"] },
+          disableOn: { type: ["string", "null"] },
+          designId: { type: ["string", "null"], pattern: "^[A-Za-z0-9_-]{3,64}$" },
         },
       },
       Job: {

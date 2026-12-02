@@ -123,3 +123,40 @@ test("leaflet sides defaults to one-sided and validates folded two-sided-short-e
   });
   assert.equal(bad.statusCode, 400);
 });
+
+test("timed gate (enableOn / disableOn) hides inactive leaflets and blocks print jobs", async () => {
+  const { app } = await makeTestApp({ resolveScope: () => "phone:session1" });
+  const future = await app.inject({
+    method: "POST",
+    url: "/api/v1/leaflets",
+    payload: { title: "Future", enableOn: "2099-01-01", disableOn: "2099-01-10" },
+  });
+  assert.equal(future.statusCode, 201);
+  const futureLeaflet = future.json();
+  assert.equal(futureLeaflet.enableOn, "2099-01-01");
+  assert.equal(futureLeaflet.disableOn, "2099-01-10");
+  assert.equal(futureLeaflet.isActive, false);
+
+  await app.inject({ method: "PUT", url: `/api/v1/leaflets/${futureLeaflet.id}/pdf`, ...multipartFile("file", fakePdf()) });
+
+  const defaultList = await app.inject({ method: "GET", url: "/api/v1/leaflets" });
+  assert.equal(defaultList.json().items.length, 0);
+
+  const allList = await app.inject({ method: "GET", url: "/api/v1/leaflets?includeInactive=true" });
+  assert.equal(allList.json().items.length, 1);
+
+  const blockedJob = await app.inject({
+    method: "POST",
+    url: "/api/v1/jobs",
+    headers: { cookie: "sipsi_phone=session1" },
+    payload: { leafletId: futureLeaflet.id },
+  });
+  assert.equal(blockedJob.statusCode, 400);
+
+  const invalidWindow = await app.inject({
+    method: "POST",
+    url: "/api/v1/leaflets",
+    payload: { title: "Backwards", enableOn: "2026-12-10", disableOn: "2026-12-01" },
+  });
+  assert.equal(invalidWindow.statusCode, 400);
+});

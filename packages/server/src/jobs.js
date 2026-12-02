@@ -50,6 +50,9 @@ export function createJobStore({ db, quota, leaflets, onCreated = () => {} }) {
       if (typeof input.leafletId !== "string" || !leaflets.has(input.leafletId)) {
         throw new HttpError(400, "leafletId must name an existing leaflet with a PDF");
       }
+      if (typeof leaflets.isActive === "function" && !leaflets.isActive(input.leafletId)) {
+        throw new HttpError(400, "leaflet is not currently active");
+      }
       const copies = input.copies ?? 1;
       if (!Number.isInteger(copies) || copies < 1 || copies > MAX_COPIES) {
         throw new HttpError(400, `copies must be a whole number from 1 to ${MAX_COPIES}`);

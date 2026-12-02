@@ -5,24 +5,40 @@ import { HttpError } from "../errors.js";
  * @param {import("fastify").FastifyInstance} app
  * @param {{ store: ReturnType<import("../leaflets.js").createLeafletStore>, maxPdfBytes: number }} deps
  */
-export function registerLeafletRoutes(app, { store, maxPdfBytes }) {
-  app.get("/api/v1/leaflets", async () => ({ items: store.list() }));
+export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = null }) {
+  async function requireAuth(request) {
+    if (verifyBearer) await verifyBearer(request);
+  }
+
+  app.get("/api/v1/leaflets", async (request) => {
+    const includeInactive = request.query?.includeInactive === "true";
+    if (includeInactive) await requireAuth(request);
+    return {
+      items: store.list({ includeInactive, q: request.query?.q }),
+    };
+  });
 
   app.post("/api/v1/leaflets", async (request, reply) => {
+    await requireAuth(request);
     const leaflet = store.create(request.body);
     return reply.code(201).send(leaflet);
   });
 
   app.get("/api/v1/leaflets/:id", async (request) => store.get(request.params.id));
 
-  app.patch("/api/v1/leaflets/:id", async (request) => store.update(request.params.id, request.body));
+  app.patch("/api/v1/leaflets/:id", async (request) => {
+    await requireAuth(request);
+    return store.update(request.params.id, request.body);
+  });
 
   app.delete("/api/v1/leaflets/:id", async (request, reply) => {
+    await requireAuth(request);
     await store.delete(request.params.id);
     return reply.code(204).send();
   });
 
   app.put("/api/v1/leaflets/:id/pdf", async (request) => {
+    await requireAuth(request);
     const file = await request.file();
     if (!file) throw new HttpError(400, "send the PDF as multipart field 'file'");
     if (file.fieldname !== "file") throw new HttpError(400, "send the PDF as multipart field 'file'");
@@ -39,5 +55,16 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes }) {
       .header("Content-Length", data.length)
       .header("Content-Disposition", `inline; filename="leaflet-${request.params.id}.pdf"`)
       .send(data);
+  });
+
+  app.get("/api/v1/leaflets/:id/thumbnail", async (request, reply) => {
+    const data = await store.getThumbnail(request.params.id);
+    return reply.header("Content-Type", "image/png").header("Content-Length", data.length).send(data);
+  });
+
+  app.get("/api/v1/leaflets/:id/pages/:page/image", async (request, reply) => {
+    const page = Number(request.params.page);
+    const data = await store.getPageImage(request.params.id, page);
+    return reply.header("Content-Type", "image/png").header("Content-Length", data.length).send(data);
   });
 }

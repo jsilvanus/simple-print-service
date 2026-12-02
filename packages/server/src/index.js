@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { buildApp, DEFAULT_MAX_PDF_BYTES } from "./app.js";
 import { openDatabase } from "./db.js";
 import { adminFromEnv } from "./admin-env.js";
+import { createBearerAuth } from "./bearer-auth.js";
 import { startDiscoveryRegistration } from "./discovery.js";
 import { LocalStorage } from "./storage.js";
 
@@ -19,6 +20,12 @@ const storage = new LocalStorage(join(dataDir, "media"));
 
 // Admin sign-in (Tunnus). Without the settings, every admin route answers 403.
 const admin = adminFromEnv(process.env, { log: (message) => console.warn(`[sipsi] ${message}`) });
+const bearerAuth = process.env.SIPSI_TUNNUS_ISSUER
+  ? createBearerAuth({
+      issuer: process.env.SIPSI_TUNNUS_ISSUER,
+      adminGroup: process.env.SIPSI_ADMIN_GROUP || "",
+    })
+  : null;
 
 const app = await buildApp({
   db,
@@ -28,6 +35,7 @@ const app = await buildApp({
   logger: true,
   resolveAdmin: admin?.resolveAdmin,
   adminAuth: admin?.adminAuth ?? null,
+  verifyBearer: bearerAuth?.verifyRequest ?? null,
 });
 
 await app.listen({ port, host });

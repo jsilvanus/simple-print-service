@@ -27,8 +27,14 @@ export function buildSipsiDiscoveryPayload({
     venue,
     endpoint_url: baseUrl,
     auth: clientId ? { type: "oidc", client_id: clientId } : { type: "none" },
-    capabilities: ["print_leaflet", "export_target"],
+    capabilities: ["print_leaflet", "media_library", "export_target"],
     metadata: {
+      media_library: {
+        list_endpoint: "/api/v1/leaflets?includeInactive=true",
+        thumbnail_endpoint: "/api/v1/leaflets/{id}/thumbnail",
+        page_image_endpoint: "/api/v1/leaflets/{id}/pages/{page}/image",
+        supports_overwrite: true,
+      },
       export_targets: [
         {
           id: "sipsi-leaflets",

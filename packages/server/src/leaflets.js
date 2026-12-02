@@ -1,9 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { HttpError } from "./errors.js";
+import { createPdfRenderer } from "./pdf-render.js";
 
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 2000;
+const DESIGN_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
 const VALID_SIDES = new Set(["one-sided", "two-sided-long-edge", "two-sided-short-edge"]);
+
+function checkDesignId(value, fallback) {
+  if (value === undefined) return fallback;
+  if (value === null || value === "") return null;
+  if (typeof value !== "string" || !DESIGN_ID_RE.test(value.trim())) {
+    throw new HttpError(400, "designId must be 3-64 alphanumeric, underscore, or hyphen characters");
+  }
+  return value.trim();
+}
 
 function checkSides(value, fallback) {
   if (value === undefined) return fallback;
@@ -11,6 +22,36 @@ function checkSides(value, fallback) {
     throw new HttpError(400, "sides must be one-sided, two-sided-long-edge, or two-sided-short-edge");
   }
   return value;
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseGateMs(value, bound) {
+  if (value == null) return null;
+  if (DATE_ONLY.test(value)) {
+    return Date.parse(bound === "end" ? `${value}T23:59:59.999Z` : `${value}T00:00:00.000Z`);
+  }
+  return Date.parse(value);
+}
+
+function checkGateValue(value, field, fallback) {
+  if (value === undefined) return fallback;
+  if (value === null || value === "") return null;
+  if (typeof value !== "string") throw new HttpError(400, `${field} must be an ISO date or datetime string`);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (Number.isNaN(parseGateMs(trimmed, "start"))) {
+    throw new HttpError(400, `${field} must be a valid ISO date or datetime`);
+  }
+  return trimmed;
+}
+
+export function isLeafletActive(row, nowMs = Date.now()) {
+  const startMs = parseGateMs(row.enable_on ?? null, "start");
+  if (startMs !== null && nowMs < startMs) return false;
+  const endMs = parseGateMs(row.disable_on ?? null, "end");
+  if (endMs !== null && nowMs > endMs) return false;
+  return true;
 }
 
 /** @returns {string} ISO timestamp without a trailing Z (matches the other SiPSi times). */
@@ -22,14 +63,21 @@ function now() {
  * Shapes a database row for the API (no storage keys leave the server).
  * @param {object} row
  */
-export function toLeafletDto(row) {
+export function toLeafletDto(row, nowMs = Date.now()) {
   return {
     id: row.id,
     title: row.title,
     description: row.description,
     hasPdf: row.storage_key != null,
     sizeBytes: row.size_bytes ?? null,
+    pageCount: row.page_count ?? null,
     sides: row.sides || "one-sided",
+    enableOn: row.enable_on ?? null,
+    disableOn: row.disable_on ?? null,
+    isActive: isLeafletActive(row, nowMs),
+    designId: row.canva_design_id ?? null,
+    thumbnailUrl: row.thumbnail_key ? `/api/v1/leaflets/${row.id}/thumbnail` : null,
+    pdfUrl: row.storage_key ? `/api/v1/leaflets/${row.id}/pdf` : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -57,15 +105,17 @@ function checkText(value, { field, max, required }) {
  * Leaflet library: metadata in the database, PDF bytes in storage.
  * @param {{ db: import("node:sqlite").DatabaseSync, storage: import("./storage.js").LocalStorage }} deps
  */
-export function createLeafletStore({ db, storage }) {
+export function createLeafletStore({ db, storage, pdfRenderer = createPdfRenderer() }) {
   const selectAll = db.prepare("SELECT * FROM leaflets ORDER BY created_at, id");
   const selectOne = db.prepare("SELECT * FROM leaflets WHERE id = ?");
   const insert = db.prepare(
-    "INSERT INTO leaflets (id, title, description, sides, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, canva_design_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
-  const updateMeta = db.prepare("UPDATE leaflets SET title = ?, description = ?, sides = ?, updated_at = ? WHERE id = ?");
+  const updateMeta = db.prepare(
+    "UPDATE leaflets SET title = ?, description = ?, sides = ?, enable_on = ?, disable_on = ?, canva_design_id = ?, updated_at = ? WHERE id = ?",
+  );
   const updateFile = db.prepare(
-    "UPDATE leaflets SET storage_key = ?, size_bytes = ?, updated_at = ? WHERE id = ?",
+    "UPDATE leaflets SET storage_key = ?, size_bytes = ?, page_count = ?, thumbnail_key = ?, updated_at = ? WHERE id = ?",
   );
   const remove = db.prepare("DELETE FROM leaflets WHERE id = ?");
 
@@ -77,8 +127,21 @@ export function createLeafletStore({ db, storage }) {
   }
 
   return {
-    list() {
-      return selectAll.all().map(toLeafletDto);
+    list({ includeInactive = false, q = "", nowMs = Date.now() } = {}) {
+      let rows = selectAll.all();
+      if (!includeInactive) {
+        rows = rows.filter((r) => isLeafletActive(r, nowMs));
+      }
+      const needle = typeof q === "string" ? q.trim().toLowerCase() : "";
+      if (needle) {
+        rows = rows.filter(
+          (r) =>
+            r.title.toLowerCase().includes(needle) ||
+            r.description.toLowerCase().includes(needle) ||
+            (r.canva_design_id && r.canva_design_id.toLowerCase().includes(needle)),
+        );
+      }
+      return rows.map((r) => toLeafletDto(r, nowMs));
     },
 
     get(id) {
@@ -91,15 +154,27 @@ export function createLeafletStore({ db, storage }) {
       return Boolean(row && row.storage_key);
     },
 
+    /** True when the leaflet has a PDF and is within its enableOn/disableOn window. */
+    isActive(id, nowMs = Date.now()) {
+      const row = selectOne.get(id);
+      return Boolean(row && row.storage_key && isLeafletActive(row, nowMs));
+    },
+
     /** @param {unknown} body */
     create(body) {
       const input = body ?? {};
       const title = checkText(input.title, { field: "title", max: MAX_TITLE, required: true });
       const description = checkText(input.description, { field: "description", max: MAX_DESCRIPTION, required: false }) ?? "";
       const sides = checkSides(input.sides, "one-sided");
+      const enableOn = checkGateValue(input.enableOn, "enableOn", null);
+      const disableOn = checkGateValue(input.disableOn, "disableOn", null);
+      const designId = checkDesignId(input.designId, null);
+      if (enableOn && disableOn && parseGateMs(disableOn, "end") < parseGateMs(enableOn, "start")) {
+        throw new HttpError(400, "disableOn must be on or after enableOn");
+      }
       const id = randomUUID();
       const stamp = now();
-      insert.run(id, title, description, sides, stamp, stamp);
+      insert.run(id, title, description, sides, enableOn, disableOn, designId, stamp, stamp);
       return toLeafletDto(requireRow(id));
     },
 
@@ -112,7 +187,13 @@ export function createLeafletStore({ db, storage }) {
       const description =
         checkText(input.description, { field: "description", max: MAX_DESCRIPTION, required: false }) ?? row.description;
       const sides = checkSides(input.sides, row.sides || "one-sided");
-      updateMeta.run(title, description, sides, now(), id);
+      const enableOn = checkGateValue(input.enableOn, "enableOn", row.enable_on ?? null);
+      const disableOn = checkGateValue(input.disableOn, "disableOn", row.disable_on ?? null);
+      const designId = checkDesignId(input.designId, row.canva_design_id ?? null);
+      if (enableOn && disableOn && parseGateMs(disableOn, "end") < parseGateMs(enableOn, "start")) {
+        throw new HttpError(400, "disableOn must be on or after enableOn");
+      }
+      updateMeta.run(title, description, sides, enableOn, disableOn, designId, now(), id);
       return toLeafletDto(requireRow(id));
     },
 
@@ -128,8 +209,16 @@ export function createLeafletStore({ db, storage }) {
       }
       const key = `leaflets/${id}/${randomUUID()}.pdf`;
       await storage.put(key, data);
-      updateFile.run(key, data.length, now(), id);
+      const pageCount = await pdfRenderer.getPageCount(data);
+      const thumbBuf = await pdfRenderer.renderPagePng(data, 1, { dpi: 150 });
+      let thumbnailKey = null;
+      if (thumbBuf) {
+        thumbnailKey = `leaflets/${id}/${randomUUID()}.png`;
+        await storage.put(thumbnailKey, thumbBuf);
+      }
+      updateFile.run(key, data.length, pageCount, thumbnailKey, now(), id);
       if (row.storage_key) await storage.remove(row.storage_key);
+      if (row.thumbnail_key) await storage.remove(row.thumbnail_key);
       return toLeafletDto(requireRow(id));
     },
 
@@ -140,11 +229,31 @@ export function createLeafletStore({ db, storage }) {
       return storage.get(row.storage_key);
     },
 
+    /** @param {string} id @returns {Promise<Buffer>} */
+    async getThumbnail(id) {
+      const row = requireRow(id);
+      if (!row.thumbnail_key) throw new HttpError(404, "leaflet has no thumbnail");
+      return storage.get(row.thumbnail_key);
+    },
+
+    /** @param {string} id @param {number} page @returns {Promise<Buffer>} */
+    async getPageImage(id, page) {
+      const row = requireRow(id);
+      if (!row.storage_key) throw new HttpError(404, "leaflet has no PDF yet");
+      if (!Number.isInteger(page) || page < 1) throw new HttpError(404, "page out of range");
+      if (row.page_count != null && page > row.page_count) throw new HttpError(404, "page out of range");
+      const pdfBuf = await storage.get(row.storage_key);
+      const png = await pdfRenderer.renderPagePng(pdfBuf, page, { dpi: 150 });
+      if (!png) throw new HttpError(404, "page could not be rendered");
+      return png;
+    },
+
     /** @param {string} id */
     async delete(id) {
       const row = requireRow(id);
       remove.run(id);
       if (row.storage_key) await storage.remove(row.storage_key);
+      if (row.thumbnail_key) await storage.remove(row.thumbnail_key);
     },
   };
 }
