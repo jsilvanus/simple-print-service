@@ -14,7 +14,15 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = 
     const includeInactive = request.query?.includeInactive === "true";
     if (includeInactive) await requireAuth(request);
     return {
-      items: store.list({ includeInactive, q: request.query?.q }),
+      items: store.list({ includeInactive, q: request.query?.q, tag: request.query?.tag }),
+    };
+  });
+
+  app.get("/api/v1/leaflets/tags", async (request) => {
+    const includeInactive = request.query?.includeInactive === "true";
+    if (includeInactive) await requireAuth(request);
+    return {
+      items: store.listTags({ includeInactive, q: request.query?.q }),
     };
   });
 

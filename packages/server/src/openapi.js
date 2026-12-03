@@ -51,6 +51,7 @@ export const openapiDocument = {
         parameters: [
           { name: "includeInactive", in: "query", schema: { type: "boolean" } },
           { name: "q", in: "query", schema: { type: "string" } },
+          { name: "tag", in: "query", schema: { type: "string" } },
         ],
         responses: { 200: { description: "Leaflet list", content: { "application/json": { schema: { $ref: "#/components/schemas/LeafletList" } } } } },
       },
@@ -60,6 +61,29 @@ export const openapiDocument = {
         responses: {
           201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Leaflet" } } } },
           400: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/leaflets/tags": {
+      get: {
+        summary: "List distinct leaflet tags",
+        parameters: [
+          { name: "includeInactive", in: "query", schema: { type: "boolean" } },
+          { name: "q", in: "query", schema: { type: "string" } },
+        ],
+        responses: {
+          200: {
+            description: "Tag list",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["items"],
+                  properties: { items: { type: "array", items: { type: "string" } } },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -177,7 +201,7 @@ export const openapiDocument = {
     schemas: {
       Leaflet: {
         type: "object",
-        required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "enableOn", "disableOn", "isActive", "createdAt", "updatedAt"],
+        required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "enableOn", "disableOn", "isActive", "tags", "createdAt", "updatedAt"],
         properties: {
           id: { type: "string", format: "uuid" },
           title: { type: "string", maxLength: 200 },
@@ -188,6 +212,7 @@ export const openapiDocument = {
           enableOn: { type: ["string", "null"], description: "ISO date or datetime when the leaflet becomes active" },
           disableOn: { type: ["string", "null"], description: "ISO date or datetime when the leaflet expires" },
           isActive: { type: "boolean" },
+          tags: { type: "array", items: { type: "string", maxLength: 50 } },
           createdAt: { type: "string" },
           updatedAt: { type: "string" },
         },
@@ -207,6 +232,7 @@ export const openapiDocument = {
           enableOn: { type: ["string", "null"] },
           disableOn: { type: ["string", "null"] },
           designId: { type: ["string", "null"], pattern: "^[A-Za-z0-9_-]{3,64}$" },
+          tags: { type: "array", items: { type: "string", maxLength: 50 }, maxItems: 20 },
         },
       },
       LeafletPatch: {
@@ -218,6 +244,7 @@ export const openapiDocument = {
           enableOn: { type: ["string", "null"] },
           disableOn: { type: ["string", "null"] },
           designId: { type: ["string", "null"], pattern: "^[A-Za-z0-9_-]{3,64}$" },
+          tags: { type: ["array", "null"], items: { type: "string", maxLength: 50 }, maxItems: 20 },
         },
       },
       Job: {

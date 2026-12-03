@@ -4,8 +4,49 @@ import { createPdfRenderer } from "./pdf-render.js";
 
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 2000;
+const MAX_TAGS = 20;
+const MAX_TAG_LENGTH = 50;
 const DESIGN_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
 const VALID_SIDES = new Set(["one-sided", "two-sided-long-edge", "two-sided-short-edge"]);
+
+function parseTags(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((t) => typeof t === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function checkTags(value, fallback) {
+  if (value === undefined) return fallback;
+  if (value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new HttpError(400, "tags must be an array of strings");
+  }
+  const result = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (typeof item !== "string") {
+      throw new HttpError(400, "each tag must be a string");
+    }
+    const tag = item.trim();
+    if (!tag) continue;
+    if (tag.length > MAX_TAG_LENGTH) {
+      throw new HttpError(400, `each tag must be at most ${MAX_TAG_LENGTH} characters`);
+    }
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(tag);
+  }
+  if (result.length > MAX_TAGS) {
+    throw new HttpError(400, `tags must have at most ${MAX_TAGS} items`);
+  }
+  return result;
+}
 
 function checkDesignId(value, fallback) {
   if (value === undefined) return fallback;
@@ -47,6 +88,7 @@ function checkGateValue(value, field, fallback) {
 }
 
 export function isLeafletActive(row, nowMs = Date.now()) {
+  if (row.is_active === 0 || row.is_active === false) return false;
   const startMs = parseGateMs(row.enable_on ?? null, "start");
   if (startMs !== null && nowMs < startMs) return false;
   const endMs = parseGateMs(row.disable_on ?? null, "end");
@@ -76,6 +118,7 @@ export function toLeafletDto(row, nowMs = Date.now()) {
     disableOn: row.disable_on ?? null,
     isActive: isLeafletActive(row, nowMs),
     designId: row.canva_design_id ?? null,
+    tags: parseTags(row.tags),
     thumbnailUrl: row.thumbnail_key ? `/api/v1/leaflets/${row.id}/thumbnail` : null,
     pdfUrl: row.storage_key ? `/api/v1/leaflets/${row.id}/pdf` : null,
     createdAt: row.created_at,
@@ -109,10 +152,10 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
   const selectAll = db.prepare("SELECT * FROM leaflets ORDER BY created_at, id");
   const selectOne = db.prepare("SELECT * FROM leaflets WHERE id = ?");
   const insert = db.prepare(
-    "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, canva_design_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, is_active, canva_design_id, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const updateMeta = db.prepare(
-    "UPDATE leaflets SET title = ?, description = ?, sides = ?, enable_on = ?, disable_on = ?, canva_design_id = ?, updated_at = ? WHERE id = ?",
+    "UPDATE leaflets SET title = ?, description = ?, sides = ?, enable_on = ?, disable_on = ?, is_active = ?, canva_design_id = ?, tags = ?, updated_at = ? WHERE id = ?",
   );
   const updateFile = db.prepare(
     "UPDATE leaflets SET storage_key = ?, size_bytes = ?, page_count = ?, thumbnail_key = ?, updated_at = ? WHERE id = ?",
@@ -127,10 +170,14 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
   }
 
   return {
-    list({ includeInactive = false, q = "", nowMs = Date.now() } = {}) {
+    list({ includeInactive = false, q = "", tag = "", nowMs = Date.now() } = {}) {
       let rows = selectAll.all();
       if (!includeInactive) {
         rows = rows.filter((r) => isLeafletActive(r, nowMs));
+      }
+      const tagNeedle = typeof tag === "string" ? tag.trim().toLowerCase() : "";
+      if (tagNeedle) {
+        rows = rows.filter((r) => parseTags(r.tags).some((t) => t.toLowerCase() === tagNeedle));
       }
       const needle = typeof q === "string" ? q.trim().toLowerCase() : "";
       if (needle) {
@@ -138,10 +185,31 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
           (r) =>
             r.title.toLowerCase().includes(needle) ||
             r.description.toLowerCase().includes(needle) ||
-            (r.canva_design_id && r.canva_design_id.toLowerCase().includes(needle)),
+            (r.canva_design_id && r.canva_design_id.toLowerCase().includes(needle)) ||
+            parseTags(r.tags).some((t) => t.toLowerCase().includes(needle)),
         );
       }
       return rows.map((r) => toLeafletDto(r, nowMs));
+    },
+
+    listTags({ includeInactive = false, q = "", nowMs = Date.now() } = {}) {
+      let rows = selectAll.all();
+      if (!includeInactive) {
+        rows = rows.filter((r) => isLeafletActive(r, nowMs));
+      }
+      const byLower = new Map();
+      for (const row of rows) {
+        for (const tag of parseTags(row.tags)) {
+          const key = tag.toLowerCase();
+          if (!byLower.has(key)) byLower.set(key, tag);
+        }
+      }
+      let items = Array.from(byLower.values()).sort((a, b) => a.localeCompare(b, "fi"));
+      const needle = typeof q === "string" ? q.trim().toLowerCase() : "";
+      if (needle) {
+        items = items.filter((t) => t.toLowerCase().includes(needle));
+      }
+      return items;
     },
 
     get(id) {
@@ -168,13 +236,15 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       const sides = checkSides(input.sides, "one-sided");
       const enableOn = checkGateValue(input.enableOn, "enableOn", null);
       const disableOn = checkGateValue(input.disableOn, "disableOn", null);
+      const isActive = input.isActive === undefined ? true : Boolean(input.isActive);
       const designId = checkDesignId(input.designId, null);
+      const tags = checkTags(input.tags, []);
       if (enableOn && disableOn && parseGateMs(disableOn, "end") < parseGateMs(enableOn, "start")) {
         throw new HttpError(400, "disableOn must be on or after enableOn");
       }
       const id = randomUUID();
       const stamp = now();
-      insert.run(id, title, description, sides, enableOn, disableOn, designId, stamp, stamp);
+      insert.run(id, title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), stamp, stamp);
       return toLeafletDto(requireRow(id));
     },
 
@@ -189,11 +259,13 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       const sides = checkSides(input.sides, row.sides || "one-sided");
       const enableOn = checkGateValue(input.enableOn, "enableOn", row.enable_on ?? null);
       const disableOn = checkGateValue(input.disableOn, "disableOn", row.disable_on ?? null);
+      const isActive = input.isActive === undefined ? row.is_active !== 0 : Boolean(input.isActive);
       const designId = checkDesignId(input.designId, row.canva_design_id ?? null);
+      const tags = checkTags(input.tags, parseTags(row.tags));
       if (enableOn && disableOn && parseGateMs(disableOn, "end") < parseGateMs(enableOn, "start")) {
         throw new HttpError(400, "disableOn must be on or after enableOn");
       }
-      updateMeta.run(title, description, sides, enableOn, disableOn, designId, now(), id);
+      updateMeta.run(title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), now(), id);
       return toLeafletDto(requireRow(id));
     },
 

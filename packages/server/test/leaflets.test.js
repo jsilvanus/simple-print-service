@@ -1,5 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "../src/db.js";
 import { fakePdf, makeTestApp, multipartFile } from "./helpers.js";
 
 test("create, list, get, update and delete a leaflet", async () => {
@@ -159,4 +164,140 @@ test("timed gate (enableOn / disableOn) hides inactive leaflets and blocks print
     payload: { title: "Backwards", enableOn: "2026-12-10", disableOn: "2026-12-01" },
   });
   assert.equal(invalidWindow.statusCode, 400);
+});
+
+test("tags normalize, validate, persist, filter, and list via /api/v1/leaflets/tags", async () => {
+  const { app } = await makeTestApp();
+
+  // Omitting tags defaults to []
+  const plain = await app.inject({
+    method: "POST",
+    url: "/api/v1/leaflets",
+    payload: { title: "Plain" },
+  });
+  assert.equal(plain.statusCode, 201);
+  assert.deepEqual(plain.json().tags, []);
+
+  // Normalization: trim, drop empty, deduplicate case-insensitively preserving first casing
+  const tagged = await app.inject({
+    method: "POST",
+    url: "/api/v1/leaflets",
+    payload: {
+      title: "Nuorten ilta",
+      tags: ["  Nuoret ", "", "   ", "nuoret", "Keskuskirkko", "NUORET"],
+    },
+  });
+  assert.equal(tagged.statusCode, 201);
+  const taggedJson = tagged.json();
+  assert.deepEqual(taggedJson.tags, ["Nuoret", "Keskuskirkko"]);
+
+  // Inactive leaflet with its own tag
+  await app.inject({
+    method: "POST",
+    url: "/api/v1/leaflets",
+    payload: {
+      title: "Tuleva tapahtuma",
+      tags: ["Tuleva", "Nuoret"],
+      enableOn: "2099-01-01",
+    },
+  });
+
+  // Validation errors
+  assert.equal(
+    (await app.inject({ method: "POST", url: "/api/v1/leaflets", payload: { title: "Bad1", tags: "not-array" } })).statusCode,
+    400,
+  );
+  assert.equal(
+    (await app.inject({ method: "POST", url: "/api/v1/leaflets", payload: { title: "Bad2", tags: [123] } })).statusCode,
+    400,
+  );
+  assert.equal(
+    (await app.inject({ method: "POST", url: "/api/v1/leaflets", payload: { title: "Bad3", tags: ["x".repeat(51)] } })).statusCode,
+    400,
+  );
+  assert.equal(
+    (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/leaflets",
+        payload: { title: "Bad4", tags: Array.from({ length: 21 }, (_, i) => `tag-${i}`) },
+      })
+    ).statusCode,
+    400,
+  );
+
+  // Filter by ?tag= (case-insensitive)
+  const byTag = await app.inject({ method: "GET", url: "/api/v1/leaflets?tag=nuoret" });
+  assert.equal(byTag.statusCode, 200);
+  assert.equal(byTag.json().items.length, 1);
+  assert.equal(byTag.json().items[0].id, taggedJson.id);
+
+  // Search by ?q= also matches tags
+  const byQ = await app.inject({ method: "GET", url: "/api/v1/leaflets?q=keskus" });
+  assert.equal(byQ.statusCode, 200);
+  assert.equal(byQ.json().items.length, 1);
+  assert.equal(byQ.json().items[0].id, taggedJson.id);
+
+  // Tag listing endpoint (active only by default, sorted)
+  const tagsActive = await app.inject({ method: "GET", url: "/api/v1/leaflets/tags" });
+  assert.equal(tagsActive.statusCode, 200);
+  assert.deepEqual(tagsActive.json().items, ["Keskuskirkko", "Nuoret"]);
+
+  const tagsQ = await app.inject({ method: "GET", url: "/api/v1/leaflets/tags?q=nuo" });
+  assert.deepEqual(tagsQ.json().items, ["Nuoret"]);
+
+  const tagsAll = await app.inject({ method: "GET", url: "/api/v1/leaflets/tags?includeInactive=true" });
+  assert.deepEqual(tagsAll.json().items, ["Keskuskirkko", "Nuoret", "Tuleva"]);
+
+  // PATCH without tags preserves existing tags
+  const patchTitle = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/leaflets/${taggedJson.id}`,
+    payload: { title: "Nuorten ilta 2" },
+  });
+  assert.equal(patchTitle.statusCode, 200);
+  assert.deepEqual(patchTitle.json().tags, ["Nuoret", "Keskuskirkko"]);
+
+  // PATCH with tags replaces them
+  const patchTags = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/leaflets/${taggedJson.id}`,
+    payload: { tags: ["  Perhe ", "perhe"] },
+  });
+  assert.equal(patchTags.statusCode, 200);
+  assert.deepEqual(patchTags.json().tags, ["Perhe"]);
+
+  // PATCH with null clears tags
+  const clearTags = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/leaflets/${taggedJson.id}`,
+    payload: { tags: null },
+  });
+  assert.equal(clearTags.statusCode, 200);
+  assert.deepEqual(clearTags.json().tags, []);
+});
+
+test("openDatabase safely migrates legacy leaflets table without tags column", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sipsi-db-migrate-"));
+  const dbPath = join(dir, "legacy.sqlite");
+  const legacy = new DatabaseSync(dbPath);
+  legacy.exec(`
+    CREATE TABLE leaflets (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      storage_key TEXT,
+      size_bytes INTEGER,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO leaflets (id, title, description, created_at, updated_at)
+    VALUES ('legacy-1', 'Legacy', 'Desc', '2026-01-01T00:00:00', '2026-01-01T00:00:00');
+  `);
+  legacy.close();
+
+  const migrated = openDatabase(dbPath);
+  const row = migrated.prepare("SELECT tags FROM leaflets WHERE id = 'legacy-1'").get();
+  assert.equal(row.tags, "[]");
+  migrated.close();
 });

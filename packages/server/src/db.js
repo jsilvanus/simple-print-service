@@ -19,9 +19,11 @@ export function openDatabase(file = ":memory:") {
       sides TEXT NOT NULL DEFAULT 'one-sided',
       enable_on TEXT,
       disable_on TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
       canva_design_id TEXT,
       page_count INTEGER,
       thumbnail_key TEXT,
+      tags TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -68,6 +70,12 @@ export function openDatabase(file = ":memory:") {
   }
   if (!cols.some((c) => c.name === "thumbnail_key")) {
     db.exec("ALTER TABLE leaflets ADD COLUMN thumbnail_key TEXT");
+  }
+  if (!cols.some((c) => c.name === "tags")) {
+    db.exec("ALTER TABLE leaflets ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!cols.some((c) => c.name === "is_active")) {
+    db.exec("ALTER TABLE leaflets ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
   }
   return db;
 }
