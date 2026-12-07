@@ -6,6 +6,7 @@ import { adminFromEnv } from "./admin-env.js";
 import { createBearerAuth } from "./bearer-auth.js";
 import { startDiscoveryRegistration } from "./discovery.js";
 import { LocalStorage } from "./storage.js";
+import { createPdfRendererFromEnv } from "./pdf-render.js";
 
 // Environment (SIPSI_ prefix). No IPs or secrets are defaulted in the repo.
 const dataDir = process.env.SIPSI_DATA_DIR ?? "./data";
@@ -27,9 +28,13 @@ const bearerAuth = process.env.SIPSI_TUNNUS_ISSUER
     })
   : null;
 
+// Fails at start-up when WORK_BACKEND=local and poppler is missing, or WORK_BACKEND=fleet is misconfigured.
+const pdfRenderer = await createPdfRendererFromEnv(process.env);
+
 const app = await buildApp({
   db,
   storage,
+  pdfRenderer,
   maxPdfBytes,
   linkSecret,
   logger: true,

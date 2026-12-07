@@ -1,5 +1,6 @@
 # SiPSi server image. Build from the repository root:
 #   docker build -f packages/server/Dockerfile -t ghcr.io/jsilvanus/sipsi .
+#   docker build -f packages/server/Dockerfile --build-arg LOCAL_PROCESSING=false -t ghcr.io/jsilvanus/sipsi:lean .
 FROM node:24-alpine AS build
 WORKDIR /repo
 RUN corepack enable && corepack prepare pnpm@11.23.0 --activate
@@ -9,7 +10,10 @@ RUN pnpm install --frozen-lockfile \
  && pnpm --filter @simple-print/server deploy --prod --legacy /out
 
 FROM node:24-alpine
-RUN apk add --no-cache poppler-utils
+# LOCAL_PROCESSING=true (default) installs poppler for WORK_BACKEND=local. Build the -lean image with
+# --build-arg LOCAL_PROCESSING=false; it needs WORK_BACKEND=fleet.
+ARG LOCAL_PROCESSING=true
+RUN if [ "$LOCAL_PROCESSING" = "true" ]; then apk add --no-cache poppler-utils; fi
 ENV NODE_ENV=production \
     SIPSI_DATA_DIR=/data \
     SIPSI_HOST=0.0.0.0 \
