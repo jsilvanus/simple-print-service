@@ -281,8 +281,10 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       }
       const key = `leaflets/${id}/${randomUUID()}.pdf`;
       await storage.put(key, data);
-      const pageCount = await pdfRenderer.getPageCount(data);
-      const thumbBuf = await pdfRenderer.renderPagePng(data, 1, { dpi: 150 });
+      // Store the row first: a fleet worker reads the PDF through the signed link, which looks it up by id.
+      updateFile.run(key, data.length, null, null, now(), id);
+      const pageCount = await pdfRenderer.getPageCount(data, { leafletId: id });
+      const thumbBuf = await pdfRenderer.renderPagePng(data, 1, { dpi: 150, leafletId: id });
       let thumbnailKey = null;
       if (thumbBuf) {
         thumbnailKey = `leaflets/${id}/${randomUUID()}.png`;
@@ -315,7 +317,7 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       if (!Number.isInteger(page) || page < 1) throw new HttpError(404, "page out of range");
       if (row.page_count != null && page > row.page_count) throw new HttpError(404, "page out of range");
       const pdfBuf = await storage.get(row.storage_key);
-      const png = await pdfRenderer.renderPagePng(pdfBuf, page, { dpi: 150 });
+      const png = await pdfRenderer.renderPagePng(pdfBuf, page, { dpi: 150, leafletId: id });
       if (!png) throw new HttpError(404, "page could not be rendered");
       return png;
     },

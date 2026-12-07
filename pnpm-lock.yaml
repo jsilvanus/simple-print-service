@@ -23,6 +23,9 @@ importers:
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
+      fffleet:
+        specifier: ^2.10.0
+        version: 2.10.0
 
 packages:
 
@@ -120,6 +123,10 @@ packages:
 
   fastq@1.20.3:
     resolution: {integrity: sha512-XKv5nnLs6nLF71NgiKJLIZFLkPyIEuOselLG7ujZnGrRfQK8HpvY+WqKhAJUAdLomwVHErVS4LfxFlPq0/FTAw==}
+
+  fffleet@2.10.0:
+    resolution: {integrity: sha512-ivJ/0XYeJsMuZB0uxJemH5dONqNyCdBX9oS363Ym58PHglGPjIqQsbV7QZ4O8HfiParHaRv0q1MYGdELKEp5ow==}
+    engines: {node: '>=20'}
 
   find-my-way@9.10.2:
     resolution: {integrity: sha512-gbLMuTm2FV5QiRh/eM0uhL4nyOvbSqqa2K3mASAtkIqxvY8ZmoLOCLMd2syLWT/SyhrvOR7GPxOKj/kcV6o8bg==}
@@ -374,6 +381,8 @@ snapshots:
   fastq@1.20.3:
     dependencies:
       reusify: 1.1.0
+
+  fffleet@2.10.0: {}
 
   find-my-way@9.10.2:
     dependencies:

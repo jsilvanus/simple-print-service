@@ -15,6 +15,8 @@ every admin route answers 403 and the server logs which setting is missing.
 | `SIPSI_ADMIN_GROUP` | Group claim that grants admin. Accounts without it are refused. |
 | `SIPSI_SESSION_SECRET` | HMAC key for the state and session cookies, at least 32 characters. Separate from `SIPSI_LINK_SECRET`. Rotating it signs everyone out. |
 | `SIPSI_LINK_SECRET` | HMAC key for signed leaflet links (optional). |
+| `WORK_BACKEND` | PDF page count and rendering: `local` (default, poppler on this host; start-up fails if poppler is missing) or `fleet` (fffleet `pdf` jobs). |
+| `FFFLEET_URL`, `FFFLEET_CLIENT_ID`, `FFFLEET_CLIENT_SECRET` | Needed with `WORK_BACKEND=fleet`. The fleet worker fetches each PDF through a signed link on `SIPSI_PUBLIC_URL`, which needs `SIPSI_LINK_SECRET`. Fleet failures are not retried locally. |
 
 ## Flow
 
