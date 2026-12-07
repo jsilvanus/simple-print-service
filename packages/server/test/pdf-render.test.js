@@ -53,7 +53,7 @@ function popplerAvailable() {
  * verify for the leaflet), then runs the same poppler code locally and returns a snapshot shaped like a
  * finished job's.
  */
-function fakeFleet(pdf, { fail = false, seen = [] } = {}) {
+function fakeFleet(pdf, { fail = false, seen = [], local = STUB_RENDERER } = {}) {
   return {
     async submit(spec) {
       seen.push(spec);
@@ -68,7 +68,6 @@ function fakeFleet(pdf, { fail = false, seen = [] } = {}) {
       });
       if (!ok) throw new Error("link did not verify");
       if (fail) return { done: Promise.resolve({ state: "failed", error: { code: "PDF_INVALID" } }) };
-      const local = createLocalPdfRenderer();
       let outputs;
       if (spec.pdf.op === "pageCount") {
         outputs = [{ name: "info", uri: "inline:", data: { pageCount: await local.getPageCount(pdf) } }];
@@ -80,6 +79,12 @@ function fakeFleet(pdf, { fail = false, seen = [] } = {}) {
     },
   };
 }
+
+/** Stands in for poppler so the protocol tests do not depend on what the CI image has installed. */
+const STUB_RENDERER = {
+  getPageCount: async () => 2,
+  renderPagePng: async () => Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+};
 
 function renderer(fleet) {
   return createFleetPdfRenderer({ fleet, publicUrl: `${BASE}/`, linkSecret: SECRET, now: () => NOW });
@@ -136,7 +141,7 @@ test("fleet work needs a leaflet id", async () => {
 test("local and fleet backends agree on page count and page PNG", { skip: !popplerAvailable() && "poppler not installed" }, async () => {
   const pdf = makePdf(3);
   const local = createLocalPdfRenderer();
-  const fleet = renderer(fakeFleet(pdf));
+  const fleet = renderer(fakeFleet(pdf, { local }));
   assert.equal(await fleet.getPageCount(pdf, { leafletId: "lf-3" }), await local.getPageCount(pdf));
   assert.equal(await getPdfPageCount(pdf), 3);
   const a = await fleet.renderPagePng(pdf, 2, { dpi: 72, leafletId: "lf-3" });
