@@ -15,6 +15,7 @@ import { registerAdminDeviceRoutes } from "./routes/admin-devices.js";
 import { registerAdminLeafletRoutes } from "./routes/admin-leaflets.js";
 import { registerAdminPage } from "./routes/admin-page.js";
 import { registerAdminAuthRoutes } from "./routes/admin-auth.js";
+import { registerAdminJobRoutes } from "./routes/admin-jobs.js";
 
 export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
 
@@ -88,7 +89,13 @@ export async function buildApp({
   const devices = createDeviceStore({ db });
   /** @type {ReturnType<typeof createAgentHub> | null} */
   let hub = null;
-  const jobs = createJobStore({ db, quota, leaflets: store, onCreated: () => hub?.dispatch() });
+  const jobs = createJobStore({
+    db,
+    quota,
+    leaflets: store,
+    onCreated: () => hub?.dispatch(),
+    isDispatched: (id) => hub?.isSent(id) ?? false,
+  });
   hub = createAgentHub({ jobs, devices, linkSecret, log: (m) => app.log.info(m) });
   registerJobRoutes(app, { jobs, resolveScope });
   registerSignedRoutes(app, { store, secret: linkSecret });
@@ -96,6 +103,7 @@ export async function buildApp({
   app.get("/api/v1/agent/socket", { websocket: true }, (socket) => hub.handle(socket));
   registerAdminDeviceRoutes(app, { devices, resolveAdmin });
   registerAdminLeafletRoutes(app, { store, maxPdfBytes, resolveAdmin });
+  registerAdminJobRoutes(app, { jobs, devices, resolveAdmin, isConnected: (id) => hub.isConnected(id) });
   if (adminAuth) registerAdminAuthRoutes(app, adminAuth);
   registerAdminPage(app);
   app.decorate("sipsi", { devices, jobs, hub });

@@ -32,6 +32,8 @@ const PAGE = `<!doctype html>
   table { width: 100%; border-collapse: collapse; margin-top: 8px; }
   th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--muted); vertical-align: top; }
   .muted { color: var(--muted); }
+  .warn { color: var(--danger); font-weight: 600; }
+  .more { margin-top: 12px; }
   .token { font-family: ui-monospace, monospace; word-break: break-all; padding: 12px; border: 2px dashed var(--accent); border-radius: 6px; margin-top: 8px; }
   .status { min-height: 1.5em; margin-top: 8px; }
 </style>
@@ -95,6 +97,48 @@ const PAGE = `<!doctype html>
         <tbody id="leaflets"></tbody>
       </table>
     </div>
+  </section>
+
+  <section aria-labelledby="jobs-heading">
+    <h2 id="jobs-heading">Tulostusloki</h2>
+    <p class="muted">Kaikki tulostustyöt, uusin ensin. Aika on UTC. Jonossa olevan työn voi perua.</p>
+
+    <div class="field">
+      <label for="jobs-status-filter">Tila</label><br>
+      <select id="jobs-status-filter">
+        <option value="">Kaikki</option>
+        <option value="QUEUED">Jonossa</option>
+        <option value="PRINTING">Tulostuu</option>
+        <option value="DONE">Valmis</option>
+        <option value="FAILED">Epäonnistui</option>
+        <option value="CANCELLED">Peruttu</option>
+      </select>
+    </div>
+    <div id="jobs-status" class="status" role="status" aria-live="polite"></div>
+    <div class="wide">
+      <table>
+        <caption class="muted" style="text-align: left;">Tulostustyöt</caption>
+        <thead><tr>
+          <th scope="col">Aika (UTC)</th>
+          <th scope="col">Esite</th>
+          <th scope="col">Kopioita</th>
+          <th scope="col">Arkkeja</th>
+          <th scope="col">Tulostaja</th>
+          <th scope="col">Tila</th>
+          <th scope="col"><span class="muted">Toiminnot</span></th>
+        </tr></thead>
+        <tbody id="jobs"></tbody>
+      </table>
+    </div>
+    <button type="button" id="jobs-more" class="secondary more" hidden>Lataa lisää</button>
+  </section>
+
+  <section aria-labelledby="supplies-heading">
+    <h2 id="supplies-heading">Tarvikkeet</h2>
+    <p class="muted">Tulostimen tila ja väriainetasot laitteittain. Agentti ilmoittaa tarvikkeet muutaman minuutin välein.</p>
+    <button type="button" id="supplies-refresh" class="secondary">Päivitä tarvikkeet</button>
+    <div id="supplies-status" class="status" role="status" aria-live="polite"></div>
+    <div id="supplies"></div>
   </section>
 </main>
 <script>
@@ -369,8 +413,195 @@ const PAGE = `<!doctype html>
     }
   });
 
+  /* ---- Tulostusloki ---- */
+  const JAPI = "/api/v1/admin/jobs";
+  const JOB_LABELS = { QUEUED: "Jonossa", PRINTING: "Tulostuu", DONE: "Valmis", FAILED: "Epäonnistui", CANCELLED: "Peruttu" };
+  let jobsNextBefore = null;
+  let jobsLoadToken = 0;
+
+  function sayJobs(text) { $("jobs-status").textContent = text; }
+
+  /** Stored timestamps are ISO without Z; shown as "2026-12-13 10:00". */
+  function fmtStamp(stamp) { return stamp ? stamp.replace("T", " ").slice(0, 16) : "–"; }
+
+  /** The scope names who printed; the session or device id itself stays out of the table. */
+  function scopeLabel(scope) {
+    if (scope && scope.startsWith("phone:")) return "puhelin";
+    if (scope && scope.startsWith("device:")) return "laite";
+    return "tuntematon";
+  }
+
+  function jobsUrl(before) {
+    const params = new URLSearchParams();
+    const status = $("jobs-status-filter").value;
+    if (status) params.set("status", status);
+    if (before) params.set("before", before);
+    const query = params.toString();
+    return JAPI + (query ? "?" + query : "");
+  }
+
+  function jobRow(job) {
+    const tr = document.createElement("tr");
+    tr.appendChild(cell(fmtStamp(job.createdAt)));
+    tr.appendChild(cell(job.leafletTitle || "(poistettu esite)"));
+    tr.appendChild(cell(String(job.copies)));
+    tr.appendChild(cell(String(job.sheets)));
+    tr.appendChild(cell(scopeLabel(job.scope)));
+    let statusText = JOB_LABELS[job.status] || job.status;
+    if (job.error) statusText += ": " + job.error;
+    tr.appendChild(cell(statusText));
+    const actions = document.createElement("td");
+    if (job.status === "QUEUED") {
+      const cancel = button("Peru", "Peru tulostustyö: " + (job.leafletTitle || job.id), () => cancelJob(job), "danger");
+      cancel.dataset.key = job.id + ":cancel";
+      actions.appendChild(cancel);
+    }
+    tr.appendChild(actions);
+    return tr;
+  }
+
+  /** First page replaces the table; "Lataa lisää" appends the next page from nextBefore. */
+  async function loadJobs(append) {
+    const token = ++jobsLoadToken;
+    const more = $("jobs-more");
+    more.disabled = true;
+    try {
+      const { items, nextBefore } = await call(jobsUrl(append ? jobsNextBefore : null));
+      if (token !== jobsLoadToken) return;
+      const tbody = $("jobs");
+      if (!append) tbody.textContent = "";
+      items.forEach((job) => tbody.appendChild(jobRow(job)));
+      jobsNextBefore = nextBefore;
+      more.hidden = !nextBefore;
+      if (!append) sayJobs(items.length ? "" : "Ei tulostustöitä.");
+      else sayJobs(items.length ? "Lisättiin " + items.length + " tulostustyötä." : "Ei enempää tulostustöitä.");
+    } catch (error) {
+      if (token === jobsLoadToken) sayJobs("Tulostuslokin haku epäonnistui: " + error.message);
+    } finally {
+      if (token === jobsLoadToken) more.disabled = false;
+    }
+  }
+
+  async function cancelJob(job) {
+    if (!window.confirm("Perutaanko tulostustyö: " + (job.leafletTitle || job.id) + "?")) return;
+    try {
+      await call(JAPI + "/" + encodeURIComponent(job.id) + "/cancel", { method: "POST" });
+      await loadJobs(false);
+      sayJobs("Tulostustyö peruttu: " + (job.leafletTitle || job.id));
+    } catch (error) {
+      sayJobs("Perumisen epäonnistui: " + error.message);
+    }
+  }
+
+  $("jobs-status-filter").addEventListener("change", () => loadJobs(false));
+  $("jobs-more").addEventListener("click", () => loadJobs(true));
+
+  /* ---- Tarvikkeet ---- */
+  const SAPI = "/api/v1/admin/supplies";
+  const STALE_MS = 15 * 60 * 1000;
+  const PRINTER_STATES = { idle: "valmis", processing: "tulostaa", stopped: "pysähtynyt" };
+
+  function saySupplies(text) { $("supplies-status").textContent = text; }
+
+  function para(text, className) {
+    const p = document.createElement("p");
+    p.textContent = text;
+    if (className) p.className = className;
+    return p;
+  }
+
+  /** Age in milliseconds of a stored timestamp, or null when it is missing. */
+  function ageMs(stamp) {
+    if (!stamp) return null;
+    const ms = Date.parse(stamp.endsWith("Z") ? stamp : stamp + "Z");
+    return Number.isNaN(ms) ? null : Date.now() - ms;
+  }
+
+  /** One marker: the level as text first, then a meter that repeats it. "Vähissä" is written out. */
+  function markerItem(marker, lowNames) {
+    const li = document.createElement("li");
+    const known = typeof marker.level === "number";
+    const low = lowNames.includes(marker.name);
+    let text = marker.name + ": " + (known ? marker.level + " %" : "taso ei tiedossa");
+    if (low) text += ", vähissä";
+    li.appendChild(document.createTextNode(text));
+    if (known) {
+      const meter = document.createElement("meter");
+      meter.min = 0;
+      meter.max = 100;
+      meter.low = 15;
+      meter.value = marker.level;
+      meter.setAttribute("aria-label", marker.name + ", " + marker.level + " prosenttia");
+      meter.style.marginLeft = "8px";
+      meter.style.verticalAlign = "middle";
+      li.appendChild(meter);
+    }
+    return li;
+  }
+
+  function deviceCard(device) {
+    const article = document.createElement("article");
+    const heading = document.createElement("h3");
+    heading.style.fontSize = "1rem";
+    heading.style.marginBottom = "4px";
+    heading.textContent = device.name;
+    article.appendChild(heading);
+
+    const seen = device.lastSeenAt ? "viimeksi nähty " + fmtStamp(device.lastSeenAt) : "ei ole vielä yhteydessä";
+    article.appendChild(para(device.online ? "Yhteys: online" : "Yhteys: offline, " + seen));
+
+    if (device.printer) {
+      let text = "Tulostin: " + (PRINTER_STATES[device.printer.state] || device.printer.state || "tuntematon");
+      if (device.printer.acceptingJobs === false) text += ", ei ota vastaan töitä";
+      article.appendChild(para(text));
+      if (device.printer.stateReasons && device.printer.stateReasons.length) {
+        article.appendChild(para("Huomiot: " + device.printer.stateReasons.join(", "), "muted"));
+      }
+    } else {
+      article.appendChild(para("Tulostimen tila ei tiedossa.", "muted"));
+    }
+
+    if (!device.suppliesAt) {
+      article.appendChild(para("Tarvikeraporttia ei vielä ole.", "muted"));
+    } else {
+      const age = ageMs(device.suppliesAt);
+      if (age !== null && age > STALE_MS) {
+        article.appendChild(para("Varoitus: tarvikeraportti on vanhentunut, viimeisin " + fmtStamp(device.suppliesAt) + ".", "warn"));
+      } else {
+        article.appendChild(para("Tarvikeraportti: " + fmtStamp(device.suppliesAt), "muted"));
+      }
+    }
+
+    if (device.low.length) {
+      article.appendChild(para("Vähissä: " + device.low.join(", ") + ". Vaihda tarvike pian.", "warn"));
+    }
+
+    if (device.markers.length) {
+      const list = document.createElement("ul");
+      device.markers.forEach((marker) => list.appendChild(markerItem(marker, device.low)));
+      article.appendChild(list);
+    }
+    return article;
+  }
+
+  async function loadSupplies() {
+    try {
+      const { items } = await call(SAPI);
+      const box = $("supplies");
+      box.textContent = "";
+      items.forEach((device) => box.appendChild(deviceCard(device)));
+      saySupplies(items.length ? "" : "Ei laitteita vielä.");
+    } catch (error) {
+      saySupplies("Tarvikkeiden haku epäonnistui: " + error.message);
+    }
+  }
+
+  $("supplies-refresh").addEventListener("click", loadSupplies);
+
   load();
   loadLeaflets();
+  loadJobs(false);
+  loadSupplies();
 })();
 </script>
 </body>

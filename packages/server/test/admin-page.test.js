@@ -39,3 +39,25 @@ test("the admin page has an Esitteet section with accessible controls", async ()
   assert.match(html, /thumbnailUrl/);
   assert.ok(!/innerHTML/.test(html), "leaflet names are written with textContent only");
 });
+
+test("the admin page has the job log and supplies sections", async () => {
+  const { app } = await makeTestApp({ resolveAdmin: () => false });
+  const html = (await app.inject({ method: "GET", url: "/admin" })).body;
+  assert.match(html, /<h2 id="jobs-heading">Tulostusloki<\/h2>/);
+  assert.match(html, /<label for="jobs-status-filter">Tila<\/label>/);
+  assert.match(html, /<select id="jobs-status-filter">/);
+  assert.match(html, /<option value="QUEUED">Jonossa<\/option>/);
+  assert.match(html, /<div id="jobs-status" class="status" role="status" aria-live="polite"><\/div>/);
+  assert.match(html, /<button type="button" id="jobs-more" class="secondary more" hidden>Lataa lisää<\/button>/);
+  assert.match(html, /<h2 id="supplies-heading">Tarvikkeet<\/h2>/);
+  assert.match(html, /<div id="supplies-status" class="status" role="status" aria-live="polite"><\/div>/);
+  // The script calls the admin job and supplies API, pages with nextBefore and cancels queued jobs.
+  assert.match(html, /const JAPI = "\/api\/v1\/admin\/jobs";/);
+  assert.match(html, /const SAPI = "\/api\/v1\/admin\/supplies";/);
+  assert.match(html, /\/cancel", \{ method: "POST" \}/);
+  assert.match(html, /nextBefore/);
+  assert.match(html, /createElement\("meter"\)/);
+  assert.match(html, /Varoitus: tarvikeraportti on vanhentunut/);
+  assert.match(html, /Vähissä: /);
+  assert.ok(!/innerHTML/.test(html), "job and supplies data are written with textContent only");
+});

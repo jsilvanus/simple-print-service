@@ -52,3 +52,28 @@ list are sorted by position, then by creation time. The order endpoint gives the
 positions 1 to n, in that order. Leaflets not listed follow in their current order. An unknown
 or repeated id is refused with 400 and nothing changes. Leaflets created before this feature
 have position 0 and keep their creation order.
+
+## Job log and supplies
+
+The `/admin` page has two more sections.
+
+**Tulostusloki** lists every print job, from all phones and devices, newest first. Times are UTC.
+A status filter narrows the list, and "Lataa lisää" loads the next page. An admin can cancel a
+job that is still queued (Peru). A job that has already been sent to a print agent, or that is
+printing, done or failed, cannot be cancelled (409).
+
+**Tarvikkeet** shows, per device, whether it is online (it holds an open agent connection), the
+printer state, and the toner or ink markers with their levels. Markers at 15 percent or below are
+named in a "Vähissä" line. A report older than 15 minutes is marked as stale. Revoked devices are
+left out.
+
+The same data is on the admin API, which answers 403 without an admin session:
+
+- `GET /api/v1/admin/jobs?status=&leafletId=&scope=&limit=&before=`: `limit` is 1 to 200 (default
+  50). `before` is the `nextBefore` of the previous page, or omitted for the first page. The
+  response is `{ items, nextBefore }`, where `nextBefore` is `null` on the last page. Items carry
+  `leafletTitle` and `scope`. The public job responses (`/api/v1/jobs`) do not.
+- `POST /api/v1/admin/jobs/{id}/cancel`: returns the cancelled job, 409 when it is not queued or
+  has already been sent to a printer, 404 for an unknown id.
+- `GET /api/v1/admin/supplies`: `{ items }`, one entry per device with `id`, `name`, `lastSeenAt`,
+  `online`, `printer`, `markers`, `suppliesAt` and `low` (the names of the low markers).

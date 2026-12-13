@@ -119,6 +119,44 @@ export const openapiDocument = {
         },
       },
     },
+    "/api/v1/admin/jobs": {
+      get: {
+        summary: "Print job log, all scopes, newest first (admin)",
+        parameters: [
+          { name: "status", in: "query", schema: { type: "string", enum: ["QUEUED", "PRINTING", "DONE", "FAILED", "CANCELLED"] } },
+          { name: "leafletId", in: "query", schema: { type: "string", format: "uuid" } },
+          { name: "scope", in: "query", schema: { type: "string" }, description: "Exact scope, e.g. phone:... or device:..." },
+          { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 200, default: 50 } },
+          { name: "before", in: "query", schema: { type: "string" }, description: "Cursor: nextBefore of the previous page; returns older jobs" },
+        ],
+        responses: {
+          200: { description: "Jobs", content: { "application/json": { schema: { $ref: "#/components/schemas/AdminJobList" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/jobs/{id}/cancel": {
+      parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+      post: {
+        summary: "Cancel a job that is still QUEUED and has not been sent to a printer (admin)",
+        responses: {
+          200: { description: "Cancelled", content: { "application/json": { schema: { $ref: "#/components/schemas/AdminJob" } } } },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+          409: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/supplies": {
+      get: {
+        summary: "Printer state and supplies per device, revoked devices excluded (admin)",
+        responses: {
+          200: { description: "Devices", content: { "application/json": { schema: { $ref: "#/components/schemas/SupplyList" } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/health": {
       get: {
         summary: "Health check",
@@ -356,6 +394,58 @@ export const openapiDocument = {
           copies: { type: "integer", minimum: 1, maximum: 10, default: 1 },
           color: { type: "boolean", default: true },
         },
+      },
+      AdminJob: {
+        allOf: [{ $ref: "#/components/schemas/Job" }],
+        required: ["leafletTitle", "scope"],
+        properties: {
+          leafletTitle: { type: ["string", "null"] },
+          scope: { type: "string", description: "Who prints: phone:... or device:..." },
+        },
+      },
+      AdminJobList: {
+        type: "object",
+        required: ["items", "nextBefore"],
+        properties: {
+          items: { type: "array", items: { $ref: "#/components/schemas/AdminJob" } },
+          nextBefore: { type: ["string", "null"], description: "Pass as before= for the next (older) page; null when this is the last page" },
+        },
+      },
+      SupplyMarker: {
+        type: "object",
+        required: ["name", "level", "color", "type"],
+        properties: {
+          name: { type: "string" },
+          level: { type: ["integer", "null"], minimum: 0, maximum: 100, description: "Percent left; null when the printer does not know" },
+          color: { type: ["string", "null"] },
+          type: { type: ["string", "null"] },
+        },
+      },
+      SupplyDevice: {
+        type: "object",
+        required: ["id", "name", "lastSeenAt", "online", "printer", "markers", "suppliesAt", "low"],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          name: { type: "string" },
+          lastSeenAt: { type: ["string", "null"] },
+          online: { type: "boolean", description: "True while the device holds an open agent connection" },
+          printer: {
+            type: ["object", "null"],
+            properties: {
+              state: { type: "string" },
+              acceptingJobs: { type: "boolean" },
+              stateReasons: { type: "array", items: { type: "string" } },
+            },
+          },
+          markers: { type: "array", items: { $ref: "#/components/schemas/SupplyMarker" } },
+          suppliesAt: { type: ["string", "null"], description: "When the agent last reported; older than 15 minutes is stale" },
+          low: { type: "array", items: { type: "string" }, description: "Names of markers at or below 15 percent" },
+        },
+      },
+      SupplyList: {
+        type: "object",
+        required: ["items"],
+        properties: { items: { type: "array", items: { $ref: "#/components/schemas/SupplyDevice" } } },
       },
       Device: {
         type: "object",

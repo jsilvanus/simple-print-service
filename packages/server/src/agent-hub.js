@@ -131,5 +131,9 @@ export function createAgentHub({
     handle,
     dispatch,
     connectedCount: () => connections.size,
+    /** True while a job has been handed to an agent and not yet finished or released. */
+    isSent: (jobId) => sent.has(jobId),
+    /** True while the device has an open, authenticated socket. */
+    isConnected: (deviceId) => [...connections].some((conn) => conn.device.id === deviceId),
   };
 }
