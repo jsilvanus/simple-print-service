@@ -20,9 +20,11 @@ export function registerAdminLeafletRoutes(app, { store, maxPdfBytes, resolveAdm
     if (!resolveAdmin(request)) throw new HttpError(403, "admin sign-in required");
   }
 
+  // Voucher uploads (hidden one-off PDFs) are left out unless ?includeVoucherUploads=true.
   app.get("/api/v1/admin/leaflets", async (request) => {
     requireAdmin(request);
-    return { items: await store.list({ includeInactive: true }) };
+    const includeVoucherUploads = request.query?.includeVoucherUploads === "true";
+    return { items: await store.list({ includeInactive: true, includeVoucherUploads }) };
   });
 
   app.post("/api/v1/admin/leaflets", async (request, reply) => {

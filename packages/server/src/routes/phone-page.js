@@ -9,10 +9,10 @@ export const DOWNLOAD_LINK_SECONDS = 5 * 60;
  * Renders the phone-first page (Finnish). Plain HTML and a small script, no build step. Every name
  * from the server is written with textContent, never innerHTML. The inline script and style carry
  * a per-response nonce, so the Content-Security-Policy can stay strict.
- * @param {{ voucherEnabled: boolean, signedLinks: boolean, nonce: string }} options
+ * @param {{ voucherEnabled: boolean, uploadEnabled?: boolean, signedLinks: boolean, nonce: string }} options
  * @returns {string}
  */
-export function renderPhonePage({ voucherEnabled, signedLinks, nonce }) {
+export function renderPhonePage({ voucherEnabled, uploadEnabled = false, signedLinks, nonce }) {
   const voucherSection = voucherEnabled
     ? `
   <section id="voucher-section" class="panel" aria-labelledby="voucher-heading">
@@ -31,6 +31,32 @@ export function renderPhonePage({ voucherEnabled, signedLinks, nonce }) {
     </form>
     <p id="voucher-status" class="status" role="status" aria-live="polite"></p>
     <button type="button" id="voucher-forget" class="secondary" hidden>Poista kuponki tältä laitteelta</button>
+  </section>`
+    : "";
+
+  // Hidden until a voucher is in use and the server reports upload on (GET /api/v1/vouchers/config).
+  const uploadSection = uploadEnabled
+    ? `
+  <section id="upload-section" class="panel" aria-labelledby="upload-heading" hidden>
+    <h2 id="upload-heading">Tulosta oma PDF</h2>
+    <p class="muted" id="upload-help">Kuponkisi arkkimäärä riittää tähän tulostukseen. Valitse PDF-tiedosto, kappalemäärä ja väritulostus.</p>
+    <form id="upload-form" class="stack" aria-describedby="upload-help">
+      <div class="field">
+        <label for="upload-file">PDF-tiedosto</label>
+        <input id="upload-file" name="file" type="file" accept="application/pdf" required>
+      </div>
+      <div class="field">
+        <label for="upload-copies">Kappaleita (enintään 10)</label>
+        <select id="upload-copies" name="copies">${Array.from({ length: 10 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}</select>
+      </div>
+      <fieldset>
+        <legend>Väritulostus</legend>
+        <label class="radio"><input type="radio" name="upload-color" value="yes" checked> Kyllä, väritulostus</label>
+        <label class="radio"><input type="radio" name="upload-color" value="no"> Ei, mustavalkoinen</label>
+      </fieldset>
+      <button type="submit" id="upload-submit" class="primary">Lähetä ja tulosta</button>
+    </form>
+    <p id="upload-status" class="status" role="status" aria-live="polite"></p>
   </section>`
     : "";
 
@@ -135,7 +161,7 @@ export function renderPhonePage({ voucherEnabled, signedLinks, nonce }) {
       <button type="button" id="gallery-back" class="secondary">Takaisin esitteisiin</button>
     </p>
   </section>
-${voucherSection}
+${voucherSection}${uploadSection}
 </main>
 
 <dialog id="print-dialog" aria-labelledby="print-heading">
@@ -358,6 +384,8 @@ ${voucherSection}
   /* ---- Print dialog ---- */
   // Set up below when vouchers are enabled; a no-op otherwise.
   let refreshVoucherState = () => {};
+  // Set up below when uploads are enabled; a no-op otherwise.
+  let refreshUpload = () => {};
   const dialog = $("print-dialog");
   const form = $("print-form");
   const result = $("print-result");
@@ -392,20 +420,21 @@ ${voucherSection}
     return "Tulostus ei onnistunut. Yritä uudelleen.";
   }
 
-  async function pollJob(id, run, tries) {
-    if (run !== pollRun || tries >= POLL_TRIES) return;
+  /** Shows a job's status in the out element until it is final, the caller moves on (isCurrent turns false) or the tries run out. */
+  async function watchJob(id, isCurrent, out, tries = 0) {
+    if (!isCurrent() || tries >= POLL_TRIES) return;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    if (run !== pollRun) return;
+    if (!isCurrent()) return;
     try {
       const job = await api("/jobs/" + encodeURIComponent(id));
-      if (run !== pollRun) return;
-      say(result, "Tulostustyön tila: " + (STATUS_FI[job.status] || job.status) + ".");
+      if (!isCurrent()) return;
+      say(out, "Tulostustyön tila: " + (STATUS_FI[job.status] || job.status) + ".");
       if (FINAL.includes(job.status)) return;
     } catch (error) {
-      if (run === pollRun) say(result, printError(error));
+      if (isCurrent()) say(out, printError(error));
       return;
     }
-    pollJob(id, run, tries + 1);
+    watchJob(id, isCurrent, out, tries + 1);
   }
 
   form.addEventListener("submit", async (event) => {
@@ -420,7 +449,7 @@ ${voucherSection}
       const job = await api("/jobs", { method: "POST", json: { leafletId: printing.id, copies, color }, voucher: true });
       if (run !== pollRun) return;
       say(result, "Tulostustyö on lähetetty. Tila: " + (STATUS_FI[job.status] || job.status) + ".");
-      pollJob(job.id, run, 0);
+      watchJob(job.id, () => run === pollRun, result);
     } catch (error) {
       if (run !== pollRun) return;
       if (error.status === 401 && storageGet("sessionStorage", VOUCHER_KEY)) {
@@ -447,6 +476,7 @@ ${voucherSection}
       if (!active) say(vStatus, "");
       else if (typeof sheetsLeft === "number") say(vStatus, "Kuponki on käytössä. Arkkeja jäljellä: " + sheetsLeft + ".");
       else say(vStatus, "Kuponki on käytössä.");
+      refreshUpload();
     };
 
     vForm.addEventListener("submit", async (event) => {
@@ -477,6 +507,97 @@ ${voucherSection}
       say(vStatus, "Kuponki poistettiin tältä laitteelta.");
     });
     refreshVoucherState();
+  }
+
+  /* ---- Voucher PDF upload (only when the server has it on; shown while a voucher is in use) ---- */
+  if (document.getElementById("upload-section") !== null) {
+    const section = $("upload-section");
+    const uForm = $("upload-form");
+    const uFile = $("upload-file");
+    const uSubmit = $("upload-submit");
+    const uStatus = $("upload-status");
+    let uploadAllowed = false;
+    let uploadRun = 0;
+
+    refreshUpload = () => {
+      section.hidden = !(uploadAllowed && storageGet("sessionStorage", VOUCHER_KEY) !== null);
+    };
+
+    function uploadError(status) {
+      if (status === 413) return "Tiedosto on liian suuri. Valitse pienempi PDF-tiedosto.";
+      if (status === 400) return "Tiedostoa ei voitu tulostaa. Tarkista, että valitsit PDF-tiedoston ja että sillä on sallittu määrä sivuja.";
+      if (status === 403) return "Kupongilla ei ole tarpeeksi arkkeja tähän tulostukseen.";
+      if (status === 429) return printError({ status: 429 });
+      if (status === 401) return "Kuponki on vanhentunut. Ota kuponki uudelleen käyttöön.";
+      return "Tulostus ei onnistunut. Yritä uudelleen.";
+    }
+
+    uForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const token = storageGet("sessionStorage", VOUCHER_KEY);
+      if (!token) {
+        say(uStatus, "Ota ensin kuponki käyttöön.");
+        return;
+      }
+      const file = uFile.files && uFile.files[0];
+      if (!file) {
+        say(uStatus, "Valitse PDF-tiedosto.");
+        return;
+      }
+      const run = ++uploadRun;
+      const copies = $("upload-copies").value;
+      const color = document.querySelector('input[name="upload-color"]:checked').value === "yes";
+      // The browser's file name is not sent: the server stores nothing about the file but its bytes.
+      const body = new FormData();
+      body.append("file", file, "upload.pdf");
+
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", API + "/vouchers/print?copies=" + encodeURIComponent(copies) + "&color=" + (color ? "true" : "false"));
+      xhr.responseType = "json";
+      xhr.setRequestHeader("X-Voucher-Token", token);
+      uSubmit.disabled = true;
+      say(uStatus, "Lähetetään tiedostoa.");
+      let shown = 0;
+      xhr.upload.addEventListener("progress", (event) => {
+        if (run !== uploadRun || !event.lengthComputable || !event.total) return;
+        const step = Math.floor((event.loaded / event.total) * 4) * 25;
+        if (step > shown && step < 100) {
+          shown = step;
+          say(uStatus, "Lähetetään tiedostoa: " + step + " %.");
+        }
+      });
+      xhr.addEventListener("load", () => {
+        if (run === uploadRun) uSubmit.disabled = false;
+        if (run !== uploadRun) return;
+        if (xhr.status === 201) {
+          const job = xhr.response || {};
+          uFile.value = "";
+          say(uStatus, "Tulostustyö on lähetetty. Tila: " + (STATUS_FI[job.status] || job.status) + ".");
+          watchJob(job.id, () => run === uploadRun, uStatus);
+          return;
+        }
+        if (xhr.status === 401) {
+          storageRemove("sessionStorage", VOUCHER_KEY);
+          refreshVoucherState();
+        }
+        say(uStatus, uploadError(xhr.status));
+      });
+      xhr.addEventListener("error", () => {
+        if (run === uploadRun) {
+          uSubmit.disabled = false;
+          say(uStatus, "Yhteys katkesi. Yritä uudelleen.");
+        }
+      });
+      xhr.send(body);
+    });
+
+    // Feature switch from the server; the section stays hidden if the request fails.
+    api("/vouchers/config")
+      .then((config) => {
+        uploadAllowed = config.upload === true;
+        refreshUpload();
+      })
+      .catch(() => {});
   }
 
   /* ---- Kiosk mode: 60 s without interaction returns the landing view to its start ---- */
@@ -536,9 +657,10 @@ ${voucherSection}
  *   store: { isActive: (id: string) => Promise<boolean> },
  *   linkSecret: string | null,
  *   voucherEnabled: boolean,
+ *   uploadEnabled?: boolean,
  * }} deps
  */
-export function registerPhoneRoutes(app, { stickers, sessions, scopeOf, store, linkSecret, voucherEnabled }) {
+export function registerPhoneRoutes(app, { stickers, sessions, scopeOf, store, linkSecret, voucherEnabled, uploadEnabled = false }) {
   app.get("/p/:token", async (request, reply) => {
     if (!(await stickers.matches(request.params.token))) throw new HttpError(404, "not found");
     const session = await sessions.issue();
@@ -559,7 +681,7 @@ export function registerPhoneRoutes(app, { stickers, sessions, scopeOf, store, l
       .header("Referrer-Policy", "no-referrer")
       .header("Content-Security-Policy", policy)
       .type("text/html; charset=utf-8")
-      .send(renderPhonePage({ voucherEnabled, signedLinks: Boolean(linkSecret), nonce }));
+      .send(renderPhonePage({ voucherEnabled, uploadEnabled, signedLinks: Boolean(linkSecret), nonce }));
   });
 
   // Signed download link for the phone's "Save PDF" button. Needs a phone session or device token,

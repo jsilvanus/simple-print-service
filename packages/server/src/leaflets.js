@@ -8,6 +8,8 @@ const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 50;
 const DESIGN_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
 const VALID_SIDES = new Set(["one-sided", "two-sided-long-edge", "two-sided-short-edge"]);
+/** Tag of the hidden one-off PDFs uploaded under a print voucher (see voucher-upload.js). */
+export const UPLOAD_TAG = "voucher-upload";
 
 function parseTags(raw) {
   if (Array.isArray(raw)) return raw;
@@ -129,6 +131,11 @@ export function toLeafletDto(row, nowMs = Date.now()) {
   };
 }
 
+/** True when the leaflet row carries the voucher-upload tag (case ignored). */
+export function isVoucherUploadRow(row) {
+  return parseTags(row.tags).some((t) => t.toLowerCase() === UPLOAD_TAG);
+}
+
 /**
  * Validates a title or description from a request body.
  * @param {unknown} value
@@ -185,8 +192,12 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
   }
 
   return {
-    async list({ includeInactive = false, q = "", tag = "", nowMs = Date.now() } = {}) {
+    /**
+     * Leaflets for the list. Voucher uploads are left out unless includeVoucherUploads is set (admin list).
+     */
+    async list({ includeInactive = false, includeVoucherUploads = false, q = "", tag = "", nowMs = Date.now() } = {}) {
       let rows = await selectAll();
+      if (!includeVoucherUploads) rows = rows.filter((r) => !isVoucherUploadRow(r));
       if (!includeInactive) {
         rows = rows.filter((r) => isLeafletActive(r, nowMs));
       }
@@ -207,8 +218,9 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       return rows.map((r) => toLeafletDto(r, nowMs));
     },
 
-    async listTags({ includeInactive = false, q = "", nowMs = Date.now() } = {}) {
+    async listTags({ includeInactive = false, includeVoucherUploads = false, q = "", nowMs = Date.now() } = {}) {
       let rows = await selectAll();
+      if (!includeVoucherUploads) rows = rows.filter((r) => !isVoucherUploadRow(r));
       if (!includeInactive) {
         rows = rows.filter((r) => isLeafletActive(r, nowMs));
       }
@@ -229,6 +241,12 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
 
     async get(id) {
       return toLeafletDto(await requireRow(id));
+    },
+
+    /** True when the leaflet is a hidden voucher upload (never served by the public routes). */
+    async isVoucherUpload(id) {
+      const row = await selectOne(id);
+      return Boolean(row && isVoucherUploadRow(row));
     },
 
     /** True when the leaflet exists and has a PDF (only those can be printed). */
