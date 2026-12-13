@@ -52,8 +52,8 @@ function connect(url) {
 test("a device with a valid token gets the queued job and reports it", async () => {
   const env = await start();
   try {
-    const { token } = env.app.sipsi.devices.create("kirkonpi");
-    const job = env.app.sipsi.jobs.create("phone:test", { leafletId: env.leafletId, copies: 2 });
+    const { token } = await env.app.sipsi.devices.create("kirkonpi");
+    const job = await env.app.sipsi.jobs.create("phone:test", { leafletId: env.leafletId, copies: 2 });
 
     const agent = connect(env.base);
     await agent.opened;
@@ -69,7 +69,7 @@ test("a device with a valid token gets the queued job and reports it", async () 
     agent.ws.send(JSON.stringify({ type: "job.status", jobId: job.id, status: "printing", printerJobId: 9 }));
     agent.ws.send(JSON.stringify({ type: "job.status", jobId: job.id, status: "done", printerJobId: 9 }));
     await new Promise((r) => setTimeout(r, 100));
-    assert.equal(env.app.sipsi.jobs.getForScope(job.id, "phone:test").status, "DONE");
+    assert.equal((await env.app.sipsi.jobs.getForScope(job.id, "phone:test")).status, "DONE");
     agent.ws.close();
   } finally {
     await env.close();
@@ -104,9 +104,9 @@ test("messages before hello are refused", async () => {
 test("a job reported by a device it was not sent to is ignored", async () => {
   const env = await start();
   try {
-    const owner = env.app.sipsi.devices.create("a");
-    const other = env.app.sipsi.devices.create("b");
-    const job = env.app.sipsi.jobs.create("phone:test", { leafletId: env.leafletId });
+    const owner = await env.app.sipsi.devices.create("a");
+    const other = await env.app.sipsi.devices.create("b");
+    const job = await env.app.sipsi.jobs.create("phone:test", { leafletId: env.leafletId });
 
     const holder = connect(env.base);
     await holder.opened;
@@ -119,7 +119,7 @@ test("a job reported by a device it was not sent to is ignored", async () => {
     await new Promise((r) => setTimeout(r, 50));
     intruder.ws.send(JSON.stringify({ type: "job.status", jobId: job.id, status: "done" }));
     await new Promise((r) => setTimeout(r, 100));
-    assert.notEqual(env.app.sipsi.jobs.getForScope(job.id, "phone:test").status, "DONE");
+    assert.notEqual((await env.app.sipsi.jobs.getForScope(job.id, "phone:test")).status, "DONE");
     intruder.ws.close();
     holder.ws.close();
   } finally {
@@ -130,8 +130,8 @@ test("a job reported by a device it was not sent to is ignored", async () => {
 test("a job in flight returns to the queue when its device disconnects", async () => {
   const env = await start();
   try {
-    const { token } = env.app.sipsi.devices.create("kirkonpi");
-    const job = env.app.sipsi.jobs.create("phone:test", { leafletId: env.leafletId });
+    const { token } = await env.app.sipsi.devices.create("kirkonpi");
+    const job = await env.app.sipsi.jobs.create("phone:test", { leafletId: env.leafletId });
 
     const first = connect(env.base);
     await first.opened;
@@ -155,19 +155,23 @@ test("a job in flight returns to the queue when its device disconnects", async (
 test("supplies are stored on the device, and a revoked token cannot connect", async () => {
   const env = await start();
   try {
-    const { device, token } = env.app.sipsi.devices.create("kirkonpi");
+    const { device, token } = await env.app.sipsi.devices.create("kirkonpi");
     const agent = connect(env.base);
     await agent.opened;
     agent.ws.send(JSON.stringify({ type: "hello", token }));
     agent.ws.send(
       JSON.stringify({ type: "supplies", printer: { state: "idle" }, markers: [{ name: "Black", level: 62 }] }),
     );
-    await new Promise((r) => setTimeout(r, 100));
-    const stored = env.app.sipsi.devices.list().find((d) => d.id === device.id);
+    // The report is stored asynchronously after it arrives: poll for it (up to 3 s).
+    let stored;
+    for (let i = 0; i < 60 && !stored?.supplies; i += 1) {
+      await new Promise((r) => setTimeout(r, 50));
+      stored = (await env.app.sipsi.devices.list()).find((d) => d.id === device.id);
+    }
     assert.equal(stored.supplies.markers[0].level, 62);
     agent.ws.close();
 
-    env.app.sipsi.devices.revoke(device.id);
+    await env.app.sipsi.devices.revoke(device.id);
     const again = connect(env.base);
     await again.opened;
     again.ws.send(JSON.stringify({ type: "hello", token }));

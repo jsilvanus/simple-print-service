@@ -145,36 +145,46 @@ function checkText(value, { field, max, required }) {
   return text;
 }
 
+/** Serialises leaflet position assignment across replicas (pg_advisory_xact_lock). */
+const POSITION_LOCK = 730_011_003;
+
+/** Admin and public order: display position, then creation time. */
+const SELECT_ALL = "SELECT * FROM leaflets ORDER BY position, created_at, id";
+
 /**
  * Leaflet library: metadata in the database, PDF bytes in storage.
- * @param {{ db: import("node:sqlite").DatabaseSync, storage: import("./storage.js").LocalStorage }} deps
+ * @param {{ db: import("./db.js").Database, storage: import("./storage.js").LocalStorage, pdfRenderer?: ReturnType<typeof createPdfRenderer> }} deps
  */
 export function createLeafletStore({ db, storage, pdfRenderer = createPdfRenderer() }) {
-  const selectAll = db.prepare("SELECT * FROM leaflets ORDER BY position, created_at, id");
-  const selectOne = db.prepare("SELECT * FROM leaflets WHERE id = ?");
-  const selectNextPosition = db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS next FROM leaflets");
-  const insert = db.prepare(
-    "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, is_active, canva_design_id, tags, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  );
-  const updatePosition = db.prepare("UPDATE leaflets SET position = ? WHERE id = ?");
-  const updateMeta = db.prepare(
-    "UPDATE leaflets SET title = ?, description = ?, sides = ?, enable_on = ?, disable_on = ?, is_active = ?, canva_design_id = ?, tags = ?, updated_at = ? WHERE id = ?",
-  );
-  const updateFile = db.prepare(
-    "UPDATE leaflets SET storage_key = ?, size_bytes = ?, page_count = ?, thumbnail_key = ?, updated_at = ? WHERE id = ?",
-  );
-  const remove = db.prepare("DELETE FROM leaflets WHERE id = ?");
+  /** @param {string} id */
+  async function selectOne(id) {
+    const { rows } = await db.query("SELECT * FROM leaflets WHERE id = $1", [id]);
+    return rows[0];
+  }
+
+  async function selectAll() {
+    const { rows } = await db.query(SELECT_ALL);
+    return rows;
+  }
 
   /** @param {string} id */
-  function requireRow(id) {
-    const row = selectOne.get(id);
+  async function requireRow(id) {
+    const row = await selectOne(id);
     if (!row) throw new HttpError(404, "leaflet not found");
     return row;
   }
 
+  /** Sets the stored PDF and thumbnail keys and the file facts of a leaflet. */
+  async function updateFile(id, { storageKey, sizeBytes, pageCount, thumbnailKey }) {
+    await db.query(
+      "UPDATE leaflets SET storage_key = $1, size_bytes = $2, page_count = $3, thumbnail_key = $4, updated_at = $5 WHERE id = $6",
+      [storageKey, sizeBytes, pageCount, thumbnailKey, now(), id],
+    );
+  }
+
   return {
-    list({ includeInactive = false, q = "", tag = "", nowMs = Date.now() } = {}) {
-      let rows = selectAll.all();
+    async list({ includeInactive = false, q = "", tag = "", nowMs = Date.now() } = {}) {
+      let rows = await selectAll();
       if (!includeInactive) {
         rows = rows.filter((r) => isLeafletActive(r, nowMs));
       }
@@ -195,8 +205,8 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       return rows.map((r) => toLeafletDto(r, nowMs));
     },
 
-    listTags({ includeInactive = false, q = "", nowMs = Date.now() } = {}) {
-      let rows = selectAll.all();
+    async listTags({ includeInactive = false, q = "", nowMs = Date.now() } = {}) {
+      let rows = await selectAll();
       if (!includeInactive) {
         rows = rows.filter((r) => isLeafletActive(r, nowMs));
       }
@@ -215,24 +225,24 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       return items;
     },
 
-    get(id) {
-      return toLeafletDto(requireRow(id));
+    async get(id) {
+      return toLeafletDto(await requireRow(id));
     },
 
     /** True when the leaflet exists and has a PDF (only those can be printed). */
-    has(id) {
-      const row = selectOne.get(id);
+    async has(id) {
+      const row = await selectOne(id);
       return Boolean(row && row.storage_key);
     },
 
     /** True when the leaflet has a PDF and is within its enableOn/disableOn window. */
-    isActive(id, nowMs = Date.now()) {
-      const row = selectOne.get(id);
+    async isActive(id, nowMs = Date.now()) {
+      const row = await selectOne(id);
       return Boolean(row && row.storage_key && isLeafletActive(row, nowMs));
     },
 
     /** @param {unknown} body */
-    create(body) {
+    async create(body) {
       const input = body ?? {};
       const title = checkText(input.title, { field: "title", max: MAX_TITLE, required: true });
       const description = checkText(input.description, { field: "description", max: MAX_DESCRIPTION, required: false }) ?? "";
@@ -247,44 +257,48 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       }
       const id = randomUUID();
       const stamp = now();
-      const position = selectNextPosition.get().next;
-      insert.run(id, title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), position, stamp, stamp);
-      return toLeafletDto(requireRow(id));
+      await db.tx(async (q) => {
+        await q("SELECT pg_advisory_xact_lock($1)", [POSITION_LOCK]);
+        const { rows } = await q("SELECT COALESCE(MAX(position), 0)::int + 1 AS next FROM leaflets");
+        await q(
+          "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, is_active, canva_design_id, tags, position, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+          [id, title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), rows[0].next, stamp, stamp],
+        );
+      });
+      return toLeafletDto(await requireRow(id));
     },
 
     /**
      * Sets the display order: the given ids get positions 1..n in that order.
      * Leaflets not listed follow, keeping their current relative order.
      * @param {unknown} ids
-     * @returns {ReturnType<typeof toLeafletDto>[]} the full admin list in the new order
+     * @returns {Promise<ReturnType<typeof toLeafletDto>[]>} the full admin list in the new order
      */
-    reorder(ids) {
+    async reorder(ids) {
       if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
         throw new HttpError(400, "ids must be an array of leaflet ids");
       }
       const seen = new Set();
       for (const id of ids) {
         if (seen.has(id)) throw new HttpError(400, "ids must not repeat");
-        if (!selectOne.get(id)) throw new HttpError(400, "ids must contain only known leaflet ids");
+        if (!(await selectOne(id))) throw new HttpError(400, "ids must contain only known leaflet ids");
         seen.add(id);
       }
       const listed = new Set(ids);
-      const rest = selectAll.all().filter((r) => !listed.has(r.id)).map((r) => r.id);
+      const rest = (await selectAll()).filter((r) => !listed.has(r.id)).map((r) => r.id);
       const order = [...ids, ...rest];
-      db.exec("BEGIN");
-      try {
-        order.forEach((id, index) => updatePosition.run(index + 1, id));
-        db.exec("COMMIT");
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-      return selectAll.all().map((r) => toLeafletDto(r));
+      await db.tx(async (q) => {
+        await q("SELECT pg_advisory_xact_lock($1)", [POSITION_LOCK]);
+        for (const [index, id] of order.entries()) {
+          await q("UPDATE leaflets SET position = $1 WHERE id = $2", [index + 1, id]);
+        }
+      });
+      return (await selectAll()).map((r) => toLeafletDto(r));
     },
 
     /** @param {string} id @param {unknown} body */
-    update(id, body) {
-      const row = requireRow(id);
+    async update(id, body) {
+      const row = await requireRow(id);
       const input = body ?? {};
       const title = checkText(input.title, { field: "title", max: MAX_TITLE, required: false }) ?? row.title;
       if (title.length === 0) throw new HttpError(400, "title must not be empty");
@@ -299,8 +313,11 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       if (enableOn && disableOn && parseGateMs(disableOn, "end") < parseGateMs(enableOn, "start")) {
         throw new HttpError(400, "disableOn must be on or after enableOn");
       }
-      updateMeta.run(title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), now(), id);
-      return toLeafletDto(requireRow(id));
+      await db.query(
+        "UPDATE leaflets SET title = $1, description = $2, sides = $3, enable_on = $4, disable_on = $5, is_active = $6, canva_design_id = $7, tags = $8, updated_at = $9 WHERE id = $10",
+        [title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), now(), id],
+      );
+      return toLeafletDto(await requireRow(id));
     },
 
     /**
@@ -309,14 +326,14 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
      * @param {string} id @param {Buffer} data
      */
     async setPdf(id, data) {
-      const row = requireRow(id);
+      const row = await requireRow(id);
       if (data.length < 5 || data.subarray(0, 5).toString("latin1") !== "%PDF-") {
         throw new HttpError(415, "file is not a PDF");
       }
       const key = `leaflets/${id}/${randomUUID()}.pdf`;
       await storage.put(key, data);
       // Store the row first: a fleet worker reads the PDF through the signed link, which looks it up by id.
-      updateFile.run(key, data.length, null, null, now(), id);
+      await updateFile(id, { storageKey: key, sizeBytes: data.length, pageCount: null, thumbnailKey: null });
       const pageCount = await pdfRenderer.getPageCount(data, { leafletId: id });
       const thumbBuf = await pdfRenderer.renderPagePng(data, 1, { dpi: 150, leafletId: id });
       let thumbnailKey = null;
@@ -324,29 +341,29 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
         thumbnailKey = `leaflets/${id}/${randomUUID()}.png`;
         await storage.put(thumbnailKey, thumbBuf);
       }
-      updateFile.run(key, data.length, pageCount, thumbnailKey, now(), id);
+      await updateFile(id, { storageKey: key, sizeBytes: data.length, pageCount, thumbnailKey });
       if (row.storage_key) await storage.remove(row.storage_key);
       if (row.thumbnail_key) await storage.remove(row.thumbnail_key);
-      return toLeafletDto(requireRow(id));
+      return toLeafletDto(await requireRow(id));
     },
 
     /** @param {string} id @returns {Promise<Buffer>} */
     async getPdf(id) {
-      const row = requireRow(id);
+      const row = await requireRow(id);
       if (!row.storage_key) throw new HttpError(404, "leaflet has no PDF yet");
       return storage.get(row.storage_key);
     },
 
     /** @param {string} id @returns {Promise<Buffer>} */
     async getThumbnail(id) {
-      const row = requireRow(id);
+      const row = await requireRow(id);
       if (!row.thumbnail_key) throw new HttpError(404, "leaflet has no thumbnail");
       return storage.get(row.thumbnail_key);
     },
 
     /** @param {string} id @param {number} page @returns {Promise<Buffer>} */
     async getPageImage(id, page) {
-      const row = requireRow(id);
+      const row = await requireRow(id);
       if (!row.storage_key) throw new HttpError(404, "leaflet has no PDF yet");
       if (!Number.isInteger(page) || page < 1) throw new HttpError(404, "page out of range");
       if (row.page_count != null && page > row.page_count) throw new HttpError(404, "page out of range");
@@ -358,8 +375,9 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
 
     /** @param {string} id */
     async delete(id) {
-      const row = requireRow(id);
-      remove.run(id);
+      const row = await requireRow(id);
+      // print_jobs.leaflet_id is ON DELETE RESTRICT: a database error (23503) comes back when jobs exist.
+      await db.query("DELETE FROM leaflets WHERE id = $1", [id]);
       if (row.storage_key) await storage.remove(row.storage_key);
       if (row.thumbnail_key) await storage.remove(row.thumbnail_key);
     },

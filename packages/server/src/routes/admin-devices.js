@@ -15,13 +15,13 @@ export function registerAdminDeviceRoutes(app, { devices, resolveAdmin }) {
 
   app.get("/api/v1/admin/devices", async (request) => {
     requireAdmin(request);
-    return { items: devices.list() };
+    return { items: await devices.list() };
   });
 
   app.post("/api/v1/admin/devices", async (request, reply) => {
     requireAdmin(request);
     const body = request.body ?? {};
-    const { device, token } = devices.create(body.name);
+    const { device, token } = await devices.create(body.name);
     return reply.code(201).send({ device, token });
   });
 

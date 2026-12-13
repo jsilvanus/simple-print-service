@@ -61,27 +61,10 @@ function checkWhole(value, max, field) {
 }
 
 /**
- * @param {{ db: import("node:sqlite").DatabaseSync, now?: () => number }} deps
+ * @param {{ db: import("./db.js").Database, now?: () => number }} deps
  *   `now` returns Unix milliseconds; tests pass a fake clock.
  */
 export function createVoucherStore({ db, now = () => Date.now() }) {
-  const insertVoucher = db.prepare(
-    "INSERT INTO vouchers (id, code, pin_hash, pin_salt, sheets_total, sheets_used, expires_at, revoked_at, purpose, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)",
-  );
-  const selectByCode = db.prepare("SELECT * FROM vouchers WHERE code = ?");
-  const selectById = db.prepare("SELECT * FROM vouchers WHERE id = ?");
-  const selectAll = db.prepare("SELECT * FROM vouchers ORDER BY created_at DESC, id");
-  const revokeOne = db.prepare("UPDATE vouchers SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
-  // One statement decides: revoked, expired or not enough sheets left means no row changes.
-  const useSheets = db.prepare(
-    "UPDATE vouchers SET sheets_used = sheets_used + ? WHERE id = ? AND revoked_at IS NULL AND expires_at > ? AND sheets_used + ? <= sheets_total",
-  );
-  const insertAudit = db.prepare(
-    "INSERT INTO voucher_audit (at, voucher_id, event, device_scope, sheets, job_id, reason) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  );
-  const selectAuditAll = db.prepare("SELECT * FROM voucher_audit ORDER BY at DESC, id DESC LIMIT ?");
-  const selectAuditFor = db.prepare("SELECT * FROM voucher_audit WHERE voucher_id = ? ORDER BY at DESC, id DESC LIMIT ?");
-
   /** @type {Map<string, number[]>} failed redeem attempts per submitted code, Unix ms */
   const failures = new Map();
 
@@ -102,9 +85,38 @@ export function createVoucherStore({ db, now = () => Date.now() }) {
     failures.set(key, list);
   }
 
-  /** @param {object} entry */
-  function audit({ voucherId = null, event, deviceScope = null, sheets = null, jobId = null, reason = null }) {
-    insertAudit.run(toStamp(now()), voucherId, event, deviceScope, sheets, jobId, reason);
+  /** @param {object} entry @param {import("./db.js").Query} [q] */
+  async function audit({ voucherId = null, event, deviceScope = null, sheets = null, jobId = null, reason = null }, q = db.query) {
+    await q(
+      'INSERT INTO voucher_audit ("at", voucher_id, event, device_scope, sheets, job_id, reason) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [toStamp(now()), voucherId, event, deviceScope, sheets, jobId, reason],
+    );
+  }
+
+  /** @param {string} code normalised code */
+  async function selectByCode(code) {
+    const { rows } = await db.query("SELECT * FROM vouchers WHERE code = $1", [code]);
+    return rows[0];
+  }
+
+  /** @param {string} id @param {import("./db.js").Query} [q] */
+  async function selectById(id, q = db.query) {
+    const { rows } = await q("SELECT * FROM vouchers WHERE id = $1", [id]);
+    return rows[0];
+  }
+
+  /**
+   * Spends sheets in one statement: revoked, expired or not enough sheets left means no row changes,
+   * so two jobs can never both take the last sheets. Runs on the given query function.
+   */
+  async function spend(q, voucherId, sheets, jobId, deviceScope) {
+    const { rows } = await q(
+      "UPDATE vouchers SET sheets_used = sheets_used + $1 WHERE id = $2 AND revoked_at IS NULL AND expires_at > $3 AND sheets_used + $4 <= sheets_total RETURNING sheets_total, sheets_used",
+      [sheets, voucherId, toStamp(now()), sheets],
+    );
+    if (rows.length === 0) throw new HttpError(403, "this voucher cannot cover these sheets");
+    await audit({ voucherId, event: "use", deviceScope, sheets, jobId }, q);
+    return { sheetsLeft: rows[0].sheets_total - rows[0].sheets_used };
   }
 
   /** @param {object} row a vouchers row @param {string} [stamp] the current time as a stored stamp */
@@ -145,9 +157,9 @@ export function createVoucherStore({ db, now = () => Date.now() }) {
     /**
      * Issues a voucher. The PIN is returned here once; only its scrypt hash is stored.
      * @param {{ sheets?: number, expiresInDays?: number, purpose?: string | null }} [input]
-     * @returns {{ id: string, code: string, pin: string, sheetsTotal: number, expiresAt: string, purpose: string | null }}
+     * @returns {Promise<{ id: string, code: string, pin: string, sheetsTotal: number, expiresAt: string, purpose: string | null }>}
      */
-    issue(input = {}) {
+    async issue(input = {}) {
       const sheets = checkWhole(input.sheets ?? VOUCHER_DEFAULTS.sheets, VOUCHER_MAX.sheets, "sheets");
       const days = checkWhole(input.expiresInDays ?? VOUCHER_DEFAULTS.expiresInDays, VOUCHER_MAX.expiresInDays, "expiresInDays");
       let purpose = input.purpose ?? null;
@@ -166,38 +178,42 @@ export function createVoucherStore({ db, now = () => Date.now() }) {
       const id = randomUUID();
       const pin = newPin();
       const salt = randomBytes(16);
+      const pinHash = hashPin(pin, salt).toString("hex");
       let code = null;
       for (let attempt = 0; attempt < 5 && code === null; attempt += 1) {
         const candidate = newCode();
         try {
-          insertVoucher.run(id, candidate, hashPin(pin, salt).toString("hex"), salt.toString("hex"), sheets, expiresAt, purpose, stamp);
+          await db.query(
+            "INSERT INTO vouchers (id, code, pin_hash, pin_salt, sheets_total, sheets_used, expires_at, revoked_at, purpose, created_at) VALUES ($1, $2, $3, $4, $5, 0, $6, NULL, $7, $8)",
+            [id, candidate, pinHash, salt.toString("hex"), sheets, expiresAt, purpose, stamp],
+          );
           code = candidate;
         } catch (error) {
-          if (!/UNIQUE/i.test(error.message)) throw error;
+          if (!isUniqueViolation(error)) throw error;
         }
       }
       if (code === null) throw new Error("could not find a free voucher code");
-      audit({ voucherId: id, event: "issue", sheets });
+      await audit({ voucherId: id, event: "issue", sheets });
       return { id, code, pin, sheetsTotal: sheets, expiresAt, purpose };
     },
 
     /**
      * Redeems a code and PIN. Every failure gives the same 401 message; the reason is only in the
      * audit log. After ATTEMPT_LIMIT failures for one code inside ATTEMPT_WINDOW_MS the code answers
-     * 429 until the oldest failure is outside the window.
+     * 429 until the oldest failure is outside the window. (The attempt counter is per process.)
      * @param {string} code
      * @param {string} pin
      * @param {{ deviceScope?: string | null }} [options]
-     * @returns {{ id: string, sheetsLeft: number, expiresAt: string }}
+     * @returns {Promise<{ id: string, sheetsLeft: number, expiresAt: string }>}
      */
-    redeem(code, pin, { deviceScope = null } = {}) {
+    async redeem(code, pin, { deviceScope = null } = {}) {
       const key = normalizeCode(code);
       const t = now();
-      const row = key ? selectByCode.get(key) : undefined;
+      const row = key ? await selectByCode(key) : undefined;
       const voucherId = row?.id ?? null;
 
       if (recentFailures(key, t).length >= ATTEMPT_LIMIT) {
-        audit({ voucherId, event: "reject", deviceScope, reason: "locked" });
+        await audit({ voucherId, event: "reject", deviceScope, reason: "locked" });
         throw new HttpError(429, "too many attempts, try again later");
       }
 
@@ -219,12 +235,12 @@ export function createVoucherStore({ db, now = () => Date.now() }) {
       if (reason !== null) {
         // Failures while locked are not counted, so the lock cannot be extended by hammering it.
         recordFailure(key, t);
-        audit({ voucherId, event: "reject", deviceScope, reason });
+        await audit({ voucherId, event: "reject", deviceScope, reason });
         throw new HttpError(401, "code or PIN is not valid");
       }
 
       failures.delete(key);
-      audit({ voucherId: row.id, event: "redeem", deviceScope });
+      await audit({ voucherId: row.id, event: "redeem", deviceScope });
       return { id: row.id, sheetsLeft: row.sheets_total - row.sheets_used, expiresAt: row.expires_at };
     },
 
@@ -232,53 +248,47 @@ export function createVoucherStore({ db, now = () => Date.now() }) {
      * Revokes a voucher. Revoking twice is harmless and writes one audit entry.
      * @param {string} id
      */
-    revoke(id) {
-      const row = selectById.get(id);
+    async revoke(id) {
+      const row = await selectById(id);
       if (!row) throw new HttpError(404, "voucher not found");
       if (!row.revoked_at) {
-        revokeOne.run(toStamp(now()), id);
-        audit({ voucherId: id, event: "revoke" });
+        const changed = await db.query("UPDATE vouchers SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL", [
+          toStamp(now()),
+          id,
+        ]);
+        if (changed.rowCount > 0) await audit({ voucherId: id, event: "revoke" });
       }
-      return toDto(selectById.get(id));
+      return toDto(await selectById(id));
     },
 
     /**
      * Spends sheets from a voucher, atomically: the sheets never go above sheets_total. Also
-     * refuses revoked and expired vouchers. Works alone or inside the caller's transaction.
+     * refuses revoked and expired vouchers. Pass `q` (the query function of the caller's
+     * transaction) to make the spend part of that transaction; alone, it runs its own.
      * @param {string} voucherId
      * @param {number} sheets
      * @param {string} jobId
      * @param {string | null} [deviceScope]
-     * @returns {{ sheetsLeft: number }}
+     * @param {import("./db.js").Query | null} [q]
+     * @returns {Promise<{ sheetsLeft: number }>}
      */
-    consume(voucherId, sheets, jobId, deviceScope = null) {
+    async consume(voucherId, sheets, jobId, deviceScope = null, q = null) {
       checkWhole(sheets, VOUCHER_MAX.sheets, "sheets");
-      const stamp = toStamp(now());
-      db.exec("SAVEPOINT voucher_use");
-      try {
-        const changed = useSheets.run(sheets, voucherId, stamp, sheets).changes;
-        if (changed === 0) throw new HttpError(403, "this voucher cannot cover these sheets");
-        audit({ voucherId, event: "use", deviceScope, sheets, jobId });
-        db.exec("RELEASE voucher_use");
-      } catch (error) {
-        db.exec("ROLLBACK TO voucher_use");
-        db.exec("RELEASE voucher_use");
-        throw error;
-      }
-      const row = selectById.get(voucherId);
-      return { sheetsLeft: row.sheets_total - row.sheets_used };
+      if (q) return spend(q, voucherId, sheets, jobId, deviceScope);
+      return db.tx((inner) => spend(inner, voucherId, sheets, jobId, deviceScope));
     },
 
-    /** @param {string} id @returns {ReturnType<typeof toDto> | null} */
-    find(id) {
-      const row = selectById.get(id);
+    /** @param {string} id @returns {Promise<ReturnType<typeof toDto> | null>} */
+    async find(id) {
+      const row = await selectById(id);
       return row ? toDto(row) : null;
     },
 
     /** Every voucher, newest first. Never includes the PIN or its hash. */
-    list() {
+    async list() {
       const stamp = toStamp(now());
-      return selectAll.all().map((row) => toDto(row, stamp));
+      const { rows } = await db.query("SELECT * FROM vouchers ORDER BY created_at DESC, id");
+      return rows.map((row) => toDto(row, stamp));
     },
 
     /**
@@ -286,11 +296,18 @@ export function createVoucherStore({ db, now = () => Date.now() }) {
      * @param {string | null} [voucherId]
      * @param {{ limit?: number }} [options]
      */
-    audit(voucherId = null, { limit = 200 } = {}) {
-      const rows = voucherId ? selectAuditFor.all(voucherId, limit) : selectAuditAll.all(limit);
+    async audit(voucherId = null, { limit = 200 } = {}) {
+      const { rows } = voucherId
+        ? await db.query('SELECT * FROM voucher_audit WHERE voucher_id = $1 ORDER BY "at" DESC, id DESC LIMIT $2', [voucherId, limit])
+        : await db.query('SELECT * FROM voucher_audit ORDER BY "at" DESC, id DESC LIMIT $1', [limit]);
       return rows.map(toAuditDto);
     },
   };
+}
+
+/** @param {any} error a database error: unique violation (Postgres 23505, or the message) */
+function isUniqueViolation(error) {
+  return error?.code === "23505" || /unique/i.test(String(error?.message ?? ""));
 }
 
 /** @param {string} hexStored @param {Buffer} computed */

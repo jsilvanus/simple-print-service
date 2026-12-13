@@ -15,7 +15,7 @@ This file tracks the order of work.
 
 | Package | Role |
 |---|---|
-| server | Fastify, `/api/v1`, OpenAPI, SQLite (dev) / Postgres (prod), disk or S3 storage, Chromium HTML to PDF generators |
+| server | Fastify, `/api/v1`, OpenAPI, PostgreSQL (PGlite in dev and tests); see DATABASE.md, disk or S3 storage, Chromium HTML to PDF generators |
 | web | Phone-first UI served at the sticker URL: leaflet carousel and gallery, print dialog, quotas, voucher entry, "Save PDF to phone". Tablet kiosk mode uses the same UI (optional, see below) |
 | admin | React, Tunnus OIDC: uploads, ordering, job log, supplies, device tokens, vouchers, quotas, sticker URL rotation |
 | agent | Outbound WebSocket to the server with a device token; IPP Print-Job, Get-Job-Attributes, Get-Printer-Attributes, supply reporting |

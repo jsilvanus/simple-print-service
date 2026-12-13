@@ -10,6 +10,9 @@ import { createPdfRendererFromEnv } from "./pdf-render.js";
 
 // Environment (SIPSI_ prefix). No IPs or secrets are defaulted in the repo.
 const dataDir = process.env.SIPSI_DATA_DIR ?? "./data";
+// PostgreSQL in production (shared-Postgres pattern: one database owned by the app role). Absent: PGlite
+// under SIPSI_DATA_DIR/pgdata, for local development only. See docs/DATABASE.md.
+const databaseUrl = process.env.DATABASE_URL || null;
 const port = Number(process.env.SIPSI_PORT ?? 3000);
 const host = process.env.SIPSI_HOST ?? "127.0.0.1";
 const maxPdfBytes = Number(process.env.SIPSI_MAX_PDF_BYTES ?? DEFAULT_MAX_PDF_BYTES);
@@ -18,7 +21,13 @@ const linkSecret = process.env.SIPSI_LINK_SECRET || null;
 const voucherSecret = process.env.SIPSI_VOUCHER_SECRET || null;
 
 mkdirSync(dataDir, { recursive: true });
-const db = openDatabase(process.env.SIPSI_DATABASE ?? join(dataDir, "sipsi.sqlite"));
+if (!databaseUrl) {
+  console.warn(
+    `[sipsi] DATABASE_URL is not set: using PGlite (embedded Postgres) in ${join(dataDir, "pgdata")}. This is for local development, not for production.`,
+  );
+}
+// Opens the database and applies pending migrations before the server listens.
+const db = await openDatabase({ url: databaseUrl, dataDir });
 const storage = new LocalStorage(join(dataDir, "media"));
 
 // Admin sign-in (Tunnus). Without the settings, every admin route answers 403.
@@ -69,6 +78,9 @@ if (
 
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
-    void Promise.resolve(discovery?.stop()).finally(() => process.exit(0));
+    void Promise.resolve(discovery?.stop())
+      .then(() => db.close())
+      .catch((error) => console.error(`[sipsi] shutdown: ${error.message}`))
+      .finally(() => process.exit(0));
   });
 }

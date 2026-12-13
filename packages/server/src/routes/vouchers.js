@@ -40,7 +40,7 @@ export function registerVoucherRoutes(app, { vouchers, voucherSecret, now = () =
       throw new HttpError(400, "send code and pin as text");
     }
     // A wrong code or PIN, an expired, revoked or used-up voucher all give the store's generic 401.
-    const voucher = vouchers.redeem(body.code, body.pin);
+    const voucher = await vouchers.redeem(body.code, body.pin);
     const expires = Math.floor(now() / 1000) + VOUCHER_TOKEN_TTL_SECONDS;
     return {
       token: signVoucherToken(voucherSecret, voucher.id, expires),

@@ -1,10 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { openDatabase } from "../src/db.js";
 import { fakePdf, makeTestApp, multipartFile } from "./helpers.js";
 
 const ADMIN = { "x-admin": "yes" };
@@ -241,29 +236,4 @@ test("an invalid order is refused and changes nothing", async () => {
     (await adminList(app)).map((l) => l.id),
     before,
   );
-});
-
-test("legacy database gets a position column that defaults to 0", () => {
-  const dir = mkdtempSync(join(tmpdir(), "sipsi-db-position-"));
-  const dbPath = join(dir, "legacy.sqlite");
-  const legacy = new DatabaseSync(dbPath);
-  legacy.exec(`
-    CREATE TABLE leaflets (
-      id TEXT PRIMARY KEY,
-      title TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      storage_key TEXT,
-      size_bytes INTEGER,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    INSERT INTO leaflets (id, title, description, created_at, updated_at)
-    VALUES ('legacy-1', 'Legacy', 'Desc', '2026-01-01T00:00:00', '2026-01-01T00:00:00');
-  `);
-  legacy.close();
-
-  const migrated = openDatabase(dbPath);
-  const row = migrated.prepare("SELECT position FROM leaflets WHERE id = 'legacy-1'").get();
-  assert.equal(row.position, 0);
-  migrated.close();
 });

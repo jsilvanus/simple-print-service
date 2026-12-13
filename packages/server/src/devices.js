@@ -16,19 +16,9 @@ function hashToken(token) {
 /**
  * Device tokens for print agents. The token is shown once when created; only its SHA-256
  * hash is stored. A revoked token can no longer connect.
- * @param {{ db: import("node:sqlite").DatabaseSync }} deps
+ * @param {{ db: import("./db.js").Database }} deps
  */
 export function createDeviceStore({ db }) {
-  const insert = db.prepare(
-    "INSERT INTO device_tokens (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)",
-  );
-  const byHash = db.prepare("SELECT * FROM device_tokens WHERE token_hash = ? AND revoked_at IS NULL");
-  const byId = db.prepare("SELECT * FROM device_tokens WHERE id = ?");
-  const list = db.prepare("SELECT * FROM device_tokens ORDER BY created_at, id");
-  const revoke = db.prepare("UPDATE device_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
-  const touch = db.prepare("UPDATE device_tokens SET last_seen_at = ? WHERE id = ?");
-  const saveSupplies = db.prepare("UPDATE device_tokens SET supplies_json = ?, supplies_at = ? WHERE id = ?");
-
   /** @param {any} row */
   function toDto(row) {
     return {
@@ -41,51 +31,66 @@ export function createDeviceStore({ db }) {
     };
   }
 
+  /** @param {string} id */
+  async function byId(id) {
+    const { rows } = await db.query("SELECT * FROM device_tokens WHERE id = $1", [id]);
+    return rows[0];
+  }
+
   return {
     /**
      * @param {string} name
-     * @returns {{ device: ReturnType<typeof toDto>, token: string }} token is returned once
+     * @returns {Promise<{ device: ReturnType<typeof toDto>, token: string }>} token is returned once
      */
-    create(name) {
+    async create(name) {
       const trimmed = typeof name === "string" ? name.trim() : "";
       if (!trimmed || trimmed.length > 64) throw new HttpError(400, "name must be 1 to 64 characters");
       const id = randomUUID();
       const token = randomBytes(32).toString("base64url");
-      insert.run(id, trimmed, hashToken(token), stamp());
-      return { device: toDto(byId.get(id)), token };
+      await db.query("INSERT INTO device_tokens (id, name, token_hash, created_at) VALUES ($1, $2, $3, $4)", [
+        id,
+        trimmed,
+        hashToken(token),
+        stamp(),
+      ]);
+      return { device: toDto(await byId(id)), token };
     },
 
-    /** @param {string} token @returns {ReturnType<typeof toDto> | null} */
-    verify(token) {
+    /** @param {string} token @returns {Promise<ReturnType<typeof toDto> | null>} */
+    async verify(token) {
       if (typeof token !== "string" || token.length < 16) return null;
-      const row = byHash.get(hashToken(token));
-      return row ? toDto(row) : null;
+      const { rows } = await db.query("SELECT * FROM device_tokens WHERE token_hash = $1 AND revoked_at IS NULL", [
+        hashToken(token),
+      ]);
+      return rows[0] ? toDto(rows[0]) : null;
     },
 
-    list() {
-      return list.all().map(toDto);
-    },
-
-    /** @param {string} id */
-    revoke(id) {
-      if (!byId.get(id)) throw new HttpError(404, "device not found");
-      revoke.run(stamp(), id);
-      return toDto(byId.get(id));
+    async list() {
+      const { rows } = await db.query("SELECT * FROM device_tokens ORDER BY created_at, id");
+      return rows.map(toDto);
     },
 
     /** @param {string} id */
-    touch(id) {
-      touch.run(stamp(), id);
+    async revoke(id) {
+      if (!(await byId(id))) throw new HttpError(404, "device not found");
+      await db.query("UPDATE device_tokens SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL", [stamp(), id]);
+      return toDto(await byId(id));
+    },
+
+    /** @param {string} id */
+    async touch(id) {
+      await db.query("UPDATE device_tokens SET last_seen_at = $1 WHERE id = $2", [stamp(), id]);
     },
 
     /**
      * Stores the latest supplies report of a device (size-capped).
      * @param {string} id @param {object} report
+     * @returns {Promise<boolean>} false when the report is too large and was not stored
      */
-    saveSupplies(id, report) {
+    async saveSupplies(id, report) {
       const json = JSON.stringify(report);
       if (Buffer.byteLength(json) > MAX_SUPPLIES_BYTES) return false;
-      saveSupplies.run(json, stamp(), id);
+      await db.query("UPDATE device_tokens SET supplies_json = $1, supplies_at = $2 WHERE id = $3", [json, stamp(), id]);
       return true;
     },
   };

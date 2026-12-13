@@ -46,7 +46,7 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = 
     const includeInactive = request.query?.includeInactive === "true";
     if (includeInactive) await requireInactiveAccess(request);
     return {
-      items: store.list({ includeInactive, q: request.query?.q, tag: request.query?.tag }),
+      items: await store.list({ includeInactive, q: request.query?.q, tag: request.query?.tag }),
     };
   });
 
@@ -54,13 +54,13 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = 
     const includeInactive = request.query?.includeInactive === "true";
     if (includeInactive) await requireInactiveAccess(request);
     return {
-      items: store.listTags({ includeInactive, q: request.query?.q }),
+      items: await store.listTags({ includeInactive, q: request.query?.q }),
     };
   });
 
   app.post("/api/v1/leaflets", async (request, reply) => {
     await requireAuth(request);
-    const leaflet = store.create(request.body);
+    const leaflet = await store.create(request.body);
     return reply.code(201).send(leaflet);
   });
 
