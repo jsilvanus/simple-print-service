@@ -122,6 +122,8 @@ export function toLeafletDto(row, nowMs = Date.now()) {
     position: row.position ?? 0,
     thumbnailUrl: row.thumbnail_key ? `/api/v1/leaflets/${row.id}/thumbnail` : null,
     pdfUrl: row.storage_key ? `/api/v1/leaflets/${row.id}/pdf` : null,
+    generatedKind: row.generated_kind ?? null,
+    generatedAt: row.generated_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

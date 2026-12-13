@@ -246,6 +246,40 @@ export const openapiDocument = {
         },
       },
     },
+    "/api/v1/admin/generators": {
+      get: {
+        summary: "List the generators (admin): enabled, config (token masked), the leaflet they feed, last run and last error",
+        responses: {
+          200: { description: "Generators", content: { "application/json": { schema: { $ref: "#/components/schemas/GeneratorList" } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/generators/{id}": {
+      put: {
+        summary: "Change a generator (admin): enabled and/or config. A config that does not check is refused and nothing is saved",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", enum: ["church-year", "event-list"] } }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/GeneratorInput" } } } },
+        responses: {
+          200: { description: "Generator after the change", content: { "application/json": { schema: { $ref: "#/components/schemas/Generator" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/generators/{id}/run": {
+      post: {
+        summary: "Run a generator now (admin): builds the sheet and refreshes its leaflet. A failed run is reported in lastError",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", enum: ["church-year", "event-list"] } }],
+        responses: {
+          200: { description: "Generator after the run", content: { "application/json": { schema: { $ref: "#/components/schemas/Generator" } } } },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+          409: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/phone/leaflets/{id}/download-link": {
       get: {
         summary: "Short-lived signed link to a leaflet PDF (phone session or device token; needs SIPSI_LINK_SECRET)",
@@ -457,6 +491,33 @@ export const openapiDocument = {
           expiresAt: { type: "string", format: "date-time" },
         },
       },
+      Generator: {
+        type: "object",
+        required: ["id", "label", "enabled", "config", "sourceConfigured", "leafletId", "lastRunAt", "lastError"],
+        properties: {
+          id: { type: "string", enum: ["church-year", "event-list"] },
+          label: { type: "string" },
+          enabled: { type: "boolean" },
+          config: { type: "object", description: "The normalised config. For event-list the token is the mask, never the value" },
+          sourceConfigured: { type: "boolean", description: "The source URL is set (church-year: SIPSI_ANNO_URL; event-list: config.url)" },
+          leafletId: { type: ["string", "null"], format: "uuid" },
+          lastRunAt: { type: ["string", "null"] },
+          lastError: { type: ["string", "null"] },
+        },
+      },
+      GeneratorList: {
+        type: "object",
+        required: ["items"],
+        properties: { items: { type: "array", items: { $ref: "#/components/schemas/Generator" } } },
+      },
+      GeneratorInput: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          enabled: { type: "boolean" },
+          config: { type: "object", description: "church-year: weekday, date, format, mapping. event-list: url, token, query, mapping, format, moreUrl" },
+        },
+      },
       Leaflet: {
         type: "object",
         required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "enableOn", "disableOn", "isActive", "tags", "position", "createdAt", "updatedAt"],
@@ -472,6 +533,8 @@ export const openapiDocument = {
           disableOn: { type: ["string", "null"], description: "ISO date or datetime when the leaflet expires" },
           isActive: { type: "boolean" },
           tags: { type: "array", items: { type: "string", maxLength: 50 } },
+          generatedKind: { type: ["string", "null"], enum: ["church-year", "event-list", null], description: "Set on leaflets a generator feeds; a refresh replaces their PDF in place" },
+          generatedAt: { type: ["string", "null"] },
           createdAt: { type: "string" },
           updatedAt: { type: "string" },
         },

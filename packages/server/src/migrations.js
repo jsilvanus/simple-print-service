@@ -90,4 +90,20 @@ export const MIGRATIONS = Object.freeze([
       )`,
     ],
   },
+  {
+    version: 3,
+    name: "generators (church-year sheet, event list): generated leaflets and generator state",
+    statements: [
+      `ALTER TABLE leaflets ADD COLUMN generated_kind TEXT`,
+      `ALTER TABLE leaflets ADD COLUMN generated_at TEXT`,
+      `CREATE TABLE generators (
+        id TEXT PRIMARY KEY CHECK (id IN ('church-year', 'event-list')),
+        enabled INTEGER NOT NULL DEFAULT 0,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        leaflet_id TEXT REFERENCES leaflets(id) ON DELETE SET NULL,
+        last_run_at TEXT,
+        last_error TEXT
+      )`,
+    ],
+  },
 ]);

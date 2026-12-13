@@ -24,6 +24,8 @@ import { registerAdminJobRoutes } from "./routes/admin-jobs.js";
 import { createVoucherStore } from "./vouchers.js";
 import { registerVoucherRoutes } from "./routes/vouchers.js";
 import { registerAdminVoucherRoutes } from "./routes/admin-vouchers.js";
+import { createGenerators } from "./generators/index.js";
+import { registerAdminGeneratorRoutes } from "./routes/admin-generators.js";
 
 export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
 
@@ -52,6 +54,10 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
  * @param {string | null} [options.linkSecret] HMAC key for signed leaflet links (SIPSI_LINK_SECRET). Null disables them.
  * @param {string | null} [options.voucherSecret] HMAC key for voucher tokens (SIPSI_VOUCHER_SECRET). Null turns
  *   the voucher redeem route off (404).
+ * @param {{ annoUrl?: string | null, annoToken?: string }} [options.generatorSources] church-year source
+ *   (SIPSI_ANNO_URL, SIPSI_ANNO_TOKEN). The event list reads its own URL from its generator config.
+ * @param {typeof fetch} [options.generatorFetch] fetch used by the generators (tests pass a fake source)
+ * @param {(message: string) => void} [options.generatorLog]
  */
 export async function buildApp({
   db,
@@ -61,6 +67,9 @@ export async function buildApp({
   limits = {},
   linkSecret = null,
   voucherSecret = null,
+  generatorSources = {},
+  generatorFetch = fetch,
+  generatorLog = () => {},
   resolveAdmin = () => false,
   adminAuth = null,
   verifyBearer = null,
@@ -124,6 +133,14 @@ export async function buildApp({
 
   const store = createLeafletStore({ db, storage, pdfRenderer });
   registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer, resolveAdmin });
+  const generators = createGenerators({
+    db,
+    leaflets: store,
+    sources: generatorSources,
+    fetchImpl: generatorFetch,
+    log: generatorLog,
+  });
+  await generators.ensure();
 
   const settings = createSettingsStore({ db });
   const stickers = createStickerStore({ db, settings });
@@ -163,9 +180,10 @@ export async function buildApp({
   registerAdminLeafletRoutes(app, { store, maxPdfBytes, resolveAdmin });
   registerAdminJobRoutes(app, { jobs, devices, resolveAdmin, isConnected: (id) => hub.isConnected(id) });
   registerAdminVoucherRoutes(app, { vouchers, resolveAdmin });
+  registerAdminGeneratorRoutes(app, { generators, resolveAdmin });
   if (adminAuth) registerAdminAuthRoutes(app, adminAuth);
   registerAdminPage(app);
-  app.decorate("sipsi", { devices, jobs, hub, vouchers, settings, stickers });
+  app.decorate("sipsi", { devices, jobs, hub, vouchers, settings, stickers, generators });
 
   return app;
 }

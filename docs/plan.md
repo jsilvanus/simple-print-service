@@ -32,7 +32,7 @@ This file tracks the order of work.
 6. web: phone-first UI at the sticker URL (carousel, gallery, print dialog, quotas, "Save PDF to phone", high contrast and big text toggles, WCAG 2.2 AA).
 7. web: optional tablet kiosk mode on the same UI (idle reset 60 s, no sign-in needed).
 8. sissi-view component (needs a small change in simple-smart-signage; ask first).
-9. generators: renderer, church-year sheet, event list connector (Katrina preset, placeholder URL).
+9. generators: renderer, church-year sheet, event list connector (SiEvE (simple-event-funnel) preset, placeholder URL).
 10. vouchers: issue, PIN entry on the phone UI and the tablet, PDF unlock, audit log (after the web work).
 11. cli, Dockerfile, `docs/DEPLOYMENT.md` (handoff only; no VPS deploy from this project).
 12. canva-pieco-app export target "Esitteiden itsetulostus (Sipsi)" (separate repo and thread; waits for Juha's go).
