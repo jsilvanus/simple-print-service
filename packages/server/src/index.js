@@ -74,6 +74,7 @@ const bearerAuth = process.env.SIPSI_TUNNUS_ISSUER
   ? createBearerAuth({
       issuer: process.env.SIPSI_TUNNUS_ISSUER,
       adminGroup: process.env.SIPSI_ADMIN_GROUP || "",
+      publishGroups: (process.env.SIPSI_PUBLISH_GROUPS || "").split(",").map((g) => g.trim()).filter(Boolean),
     })
   : null;
 

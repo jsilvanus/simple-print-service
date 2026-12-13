@@ -36,10 +36,12 @@ export function bearerTokenOf(request) {
  * @param {object} options
  * @param {string} options.issuer
  * @param {string} [options.adminGroup]
+ * @param {string[]} [options.publishGroups] Extra groups (SIPSI_PUBLISH_GROUPS, e.g. the Canva write group) that may manage leaflets
+ *   with a bearer token, like the admin group. They get no other admin rights.
  * @param {typeof fetch} [options.fetchImpl]
  * @param {() => number} [options.now]
  */
-export function createBearerAuth({ issuer, adminGroup = "", fetchImpl = fetch, now = Date.now }) {
+export function createBearerAuth({ issuer, adminGroup = "", publishGroups = [], fetchImpl = fetch, now = Date.now }) {
   const base = issuer.replace(/\/+$/, "");
   /** @type {{ value: any, at: number } | null} */
   let discoveryCache = null;
@@ -124,9 +126,10 @@ export function createBearerAuth({ issuer, adminGroup = "", fetchImpl = fetch, n
     if (!token) throw new HttpError(401, "missing bearer token");
     const claims = await verifyToken(token);
 
-    if (adminGroup) {
+    const allowed = [adminGroup, ...publishGroups].filter(Boolean);
+    if (allowed.length > 0) {
       const groups = Array.isArray(claims.groups) ? claims.groups : [];
-      if (!groups.includes(adminGroup)) {
+      if (!allowed.some((g) => groups.includes(g))) {
         throw new HttpError(403, "insufficient rights");
       }
     }

@@ -153,3 +153,25 @@ test("Bearer JWT auth protects mutations and includeInactive=true while allowing
   assert.equal(inc.statusCode, 200);
   assert.equal(inc.json().items.length, 1);
 });
+
+test("publish groups (SIPSI_PUBLISH_GROUPS) may manage leaflets with a bearer token; other groups may not", async () => {
+  const { issuer, signToken, fetchImpl } = makeJwtHelper();
+  const bearer = createBearerAuth({
+    issuer,
+    adminGroup: "sipsi-admins",
+    publishGroups: ["parish/riihimaki/canva-write"],
+    fetchImpl,
+  });
+  const { app } = await makeTestApp({ verifyBearer: bearer.verifyRequest });
+  const exp = Math.floor(Date.now() / 1000) + 300;
+  const post = (token) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/leaflets",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { title: "X" },
+    });
+  assert.equal((await post(signToken({ iss: issuer, sub: "a", groups: ["sipsi-admins"], exp }))).statusCode, 201);
+  assert.equal((await post(signToken({ iss: issuer, sub: "b", groups: ["parish/riihimaki/canva-write"], exp }))).statusCode, 201);
+  assert.equal((await post(signToken({ iss: issuer, sub: "c", groups: ["other"], exp }))).statusCode, 403);
+});
