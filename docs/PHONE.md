@@ -43,18 +43,42 @@ Past that, 429 with `Retry-After`. The counter is in memory, per process. Behind
 
 ## Page
 
-- Landing view: carousel of active leaflets (previous and next, keyboard arrows, auto-advance off by
-  default and pausable), "Tulosta tämä esite", "Tallenna PDF puhelimeen", and the gallery button at the bottom.
-- Accessibility toggles at the top: high contrast and big text, remembered on the device (local storage,
-  with an in-memory fallback when storage is blocked).
+- Heading "Esitteet – esite N/M" (the count is live and polite). Under it, one small dot per leaflet
+  (44 px touch targets, the active dot has `aria-current`) picks the leaflet. Dots are named "Esite N: <title>".
+- Pause/play icon button next to the dots (`aria-pressed`, name "Sivujen kierto päällä/pois"): turns the
+  automatic page rotation of the visible leaflet on and off. On by default.
+- Rotation: a leaflet with more than one page turns its pages every 4 s (`GET /api/v1/leaflets/:id/pages/:n/image`,
+  n from 1; a page that fails to load shows the thumbnail). Each turn is a short slide-and-fade of 500 ms.
+  Single-page leaflets show the cover. Rotation pauses while the pointer is over the carousel, while focus
+  is inside it, while the print dialog or the voucher dialog is open, and while the page is in the background.
+  It stops entirely when the rotation toggle is off or "Vähennä liikettä" is on. The page position is
+  announced only after a manual change of leaflet; during rotation it is silent (`aria-live="off"`).
+- Leaflets change only by hand: Edellinen/Seuraava (one row, both buttons equal, also at 320 px and in big
+  text mode), the dots, the arrow keys, or "Kaikki esitteet". There is no automatic switching between leaflets.
+- "Tulosta tämä esite" is the large full-width primary button (56 px high) under the row. "Tallenna PDF
+  puhelimeen" is a quiet link under it. "Kaikki esitteet" is a secondary button at the bottom of the landing view.
+- Accessibility toggles at the top, remembered on the device (local storage, with an in-memory fallback when
+  storage is blocked):
+  - "Suuri kontrasti" (high contrast) and "Suuri teksti" (big text).
+  - "Vähennä liikettä" (reduce motion): stops the page rotation and switches off all transitions and
+    animations (a class on `<html>`). Its default is on when the device asks for reduced motion
+    (`prefers-reduced-motion`); a saved choice wins.
+  - "Aaltotausta" (wave background, off by default): a calm light-blue wave pattern behind the page, on
+    the body; the header and the main content sit on a near-opaque panel. It is ignored under high
+    contrast: the button is then disabled and a note says so.
 - Print dialog: copies 1 to 10, colour yes or no, the job status (polled from `GET /api/v1/jobs/:id`).
-- Vouchers (only when `SIPSI_VOUCHER_SECRET` is set): code and PIN go to `POST /api/v1/vouchers/redeem`;
-  the token is kept in `sessionStorage` and sent as `X-Voucher-Token` on print jobs.
-- "Tulosta oma PDF" (only with a voucher in use and `SIPSI_PHONE_PDF_UPLOAD=on`): a PDF from the phone,
-  see [VOUCHERS.md](VOUCHERS.md#upload-pdf-from-the-phone). The section is hidden until `GET /api/v1/vouchers/config`
+- Vouchers (only when `SIPSI_VOUCHER_SECRET` is set): a small, muted ticket icon at the very bottom of the
+  page (name "Kuponki") opens a dialog with the redeem form. Code and PIN go to `POST /api/v1/vouchers/redeem`;
+  the token is kept in `sessionStorage` and sent as `X-Voucher-Token` on print jobs. Nothing about vouchers is
+  visible in the page body.
+- "Tulosta oma PDF" (only with a voucher and `SIPSI_PHONE_PDF_UPLOAD=on`): inside the voucher dialog, a PDF from
+  the phone, see [VOUCHERS.md](VOUCHERS.md#upload-pdf-from-the-phone). The section is hidden until `GET /api/v1/vouchers/config`
   says upload is on and a token is held.
 - Tablet kiosk: the same page at `?kiosk=1` resets to the first leaflet after 60 s without interaction
-  (with a valid `return`, see below, it goes back to that address instead).
+  (with a valid `return`, see below, it goes back to that address instead). The reset also closes any open
+  dialog and turns the rotation toggle back on.
+- Content Security Policy: `default-src 'none'`, scripts and styles only with the per-response nonce, and
+  `img-src 'self' data:` (the data: part is for the wave background only). No `unsafe-inline`.
 
 ## Deep link parameters
 
@@ -90,5 +114,7 @@ change is needed.
 
 ## Tests
 
-`packages/server/test/sticker.test.js`, `phone-session.test.js`, `phone-page.test.js`, `rate-limit.test.js`
-and `limits.test.js`. The return address rules are tested in `phone-page.test.js` as well.
+`packages/server/test/sticker.test.js`, `phone-session.test.js`, `phone-page.test.js`, `phone-carousel.test.js`,
+`rate-limit.test.js` and `limits.test.js`. The return address rules are tested in `phone-page.test.js` as well.
+The carousel arithmetic (page and dot index, rotation rule, labels) is in `phone-carousel.test.js`; the page
+script is checked to compile for every option combination.

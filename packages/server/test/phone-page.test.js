@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { fakePdf, makeTestApp, multipartFile } from "./helpers.js";
 import { signLeafletLink } from "../src/signing.js";
 import { safeReturnUrl } from "../src/phone-return.js";
+import { renderPhonePage } from "../src/routes/phone-page.js";
+import { ROTATE_MS, TURN_MS } from "../src/phone-carousel.js";
+import vm from "node:vm";
 
 const ADMIN = { resolveAdmin: () => true };
 const SESSION_SECRET = "session-secret-for-tests-0123456789";
@@ -30,17 +33,66 @@ test("the phone page is Finnish, semantic and sends the no-store and CSP headers
   assert.match(html, /<main id="main"/);
 });
 
-test("the landing view has the carousel, the gallery button and the accessibility toggles", async () => {
+test("the landing view has the heading count, the dots, the carousel and the gallery button", async () => {
   const { html } = await pageFor();
+  assert.match(html, /<h2 id="landing-heading">Esitteet<span id="slide-count" aria-live="polite"><\/span><\/h2>/, "heading carries the live count");
+  assert.ok(!html.includes('<p id="slide-count"'), "the separate count paragraph is gone");
+  assert.match(html, /<div id="dots" class="dots" role="group" aria-label="Valitse esite" hidden><\/div>/, "dots are built by the script");
   assert.match(html, /<div id="carousel" class="carousel" role="region" aria-roledescription="karuselli"/);
-  assert.match(html, /<button type="button" id="prev">Edellinen esite<\/button>/);
-  assert.match(html, /<button type="button" id="next">Seuraava esite<\/button>/);
-  assert.match(html, /<p id="slide-count" aria-live="polite"/);
-  assert.match(html, /<button type="button" id="autoplay" class="secondary" aria-pressed="false">/, "auto-advance is off by default");
   assert.match(html, /<button type="button" id="gallery-open" class="secondary" aria-expanded="false" aria-controls="gallery">Kaikki esitteet<\/button>/);
   assert.match(html, /<section id="gallery" aria-labelledby="gallery-heading" hidden>/);
   assert.match(html, /<button type="button" id="tg-contrast" aria-pressed="false">Suuri kontrasti<\/button>/);
   assert.match(html, /<button type="button" id="tg-text" aria-pressed="false">Suuri teksti<\/button>/);
+});
+
+test("Edellinen and Seuraava share one non-wrapping row, with esite in their names", async () => {
+  const { html } = await pageFor();
+  assert.match(
+    html,
+    /<div class="nav-row" role="group" aria-label="Selaa esitteitä">\s*<button type="button" id="prev" class="nav" aria-label="Edellinen esite"><span aria-hidden="true">‹<\/span> Edellinen<\/button>\s*<button type="button" id="next" class="nav" aria-label="Seuraava esite">Seuraava <span aria-hidden="true">›<\/span><\/button>\s*<\/div>/,
+  );
+  assert.match(html, /\.nav-row \{ display: flex; flex-wrap: nowrap;/, "the row never wraps");
+  assert.match(html, /\.nav-row > button\.nav \{ flex: 1 1 0; min-width: 0;/, "two equal buttons; text may wrap inside them");
+});
+
+test("the rotation toggle is a symbolic play/pause button with a fixed name, and the page indicator is silent by default", async () => {
+  const { html } = await pageFor();
+  assert.match(html, /<button type="button" id="rotate" class="icon-toggle" aria-pressed="true" aria-label="Sivujen kierto päällä\/pois"/);
+  assert.match(html, /<use id="rotate-icon" href="#i-pause"\/>/);
+  assert.match(html, /<symbol id="i-play"/);
+  assert.match(html, /<symbol id="i-pause"/);
+  assert.match(html, /<p id="page-indicator" class="muted" aria-live="off" hidden><\/p>/);
+  assert.ok(!html.includes("Vaihda esitteitä automaattisesti"), "the auto-advance button is gone");
+  assert.ok(!/autoplay|AUTOPLAY/.test(html), "no leaflet auto-advance logic");
+  assert.ok(!html.includes('aria-label="Sivujen kierto päällä/pois" aria-pressed'), "the state is aria-pressed, not the label");
+});
+
+test("the print button is full width, large and directly below the carousel row, with save PDF quiet below it", async () => {
+  const { html } = await pageFor();
+  assert.match(html, /<button type="button" id="print-current" class="primary wide">Tulosta tämä esite<\/button>/);
+  assert.match(html, /button\.wide \{ display: flex; width: 100%; min-height: 56px; font-size: 1\.25rem;/);
+  const row = html.indexOf('class="nav-row"');
+  const print = html.indexOf('id="print-current"');
+  const save = html.indexOf('id="save-pdf"');
+  assert.ok(row < print && print < save, "row, then print, then save PDF");
+});
+
+test("the wave and reduced motion toggles are in the header, persisted, and waves give way to high contrast", async () => {
+  const { html } = await pageFor();
+  assert.match(html, /<button type="button" id="tg-motion" aria-pressed="false">Vähennä liikettä<\/button>/);
+  assert.match(html, /<button type="button" id="tg-waves" aria-pressed="false" aria-describedby="waves-note">Aaltotausta<\/button>/);
+  assert.match(html, /<p id="waves-note" class="muted note" hidden>/, "the note says why waves are off under high contrast");
+  assert.match(html, /"sipsi\.reduceMotion"/);
+  assert.match(html, /"sipsi\.waves"/);
+  assert.match(html, /prefers-reduced-motion: reduce\)"\)/, "default from the OS setting");
+  assert.match(html, /html\.waves:not\(\.hc\) body/, "waves are hidden under high contrast");
+  assert.match(html, /wavesButton\.disabled = hc;/);
+  assert.match(html, /html\.rm \*/, "the reduce class switches motion off");
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\)/, "the media query rule stays");
+  assert.match(html, /const ROTATE_MS = 4000;/);
+  assert.match(html, /const TURN_MS = 500;/);
+  assert.match(html, /\/api\/v1\/leaflets\/" \+ encodeURIComponent\(leaflet\.id\) \+ "\/pages\/" \+ n \+ "\/image"/, "page images from the page-image route");
+  assert.match(html, /slideImg\.dataset\.fallback === "1"/, "a failed page falls back to the thumbnail");
 });
 
 test("the print dialog has labelled copies and colour controls and a live result", async () => {
@@ -75,14 +127,62 @@ test("every form control has a label, and the script never writes HTML", async (
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML/.test(html), "textContent only");
 });
 
-test("the voucher section is only in the page when vouchers are enabled", async () => {
+test("the voucher form is in a dialog opened from a muted icon at the bottom, only when vouchers are enabled", async () => {
   const off = await pageFor();
   assert.ok(!off.html.includes('id="voucher-section"'));
+  assert.ok(!off.html.includes('id="voucher-open"'), "no trigger without vouchers");
+  assert.ok(!off.html.includes('id="voucher-dialog"'));
+  const offMarkup = off.html.slice(0, off.html.indexOf("<script"));
+  assert.ok(!/kuponki|voucher/i.test(offMarkup), "no voucher text in the markup without vouchers");
+
   const on = await pageFor({ voucherSecret: "voucher-test-secret-0123456789abcdef" });
-  assert.match(on.html, /<section id="voucher-section" class="panel" aria-labelledby="voucher-heading">/);
+  assert.match(on.html, /<footer class="foot">\s*<button type="button" id="voucher-open" class="icon-button" aria-label="Kuponki" title="Kuponki" aria-haspopup="dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ticket"\/><\/svg><\/button>\s*<\/footer>/);
+  assert.match(on.html, /<symbol id="i-ticket"/, "the ticket symbol");
+  assert.match(on.html, /<dialog id="voucher-dialog" aria-labelledby="voucher-heading">/);
+  assert.match(on.html, /<section id="voucher-section" aria-labelledby="voucher-heading">/);
   assert.match(on.html, /<label for="v-code">Kuponkikoodi<\/label>/);
   assert.match(on.html, /<label for="v-pin">PIN-koodi<\/label>/);
   assert.match(on.html, /<input id="v-pin" name="pin" type="password" inputmode="numeric"/);
+
+  // No visible voucher section in the page body: everything voucher-related sits in the dialog or the footer.
+  const body = on.html.slice(on.html.indexOf("<main"), on.html.indexOf("</main>"));
+  assert.ok(!/voucher|kuponki/i.test(body), "the main content has no voucher section or text");
+  const dialogAt = on.html.indexOf('<dialog id="voucher-dialog"');
+  const sectionAt = on.html.indexOf('id="voucher-section"');
+  const closeAt = on.html.indexOf("</dialog>", dialogAt);
+  assert.ok(dialogAt < sectionAt && sectionAt < closeAt, "the form is inside the voucher dialog");
+  assert.ok(on.html.indexOf("</main>") < on.html.indexOf('id="voucher-open"'), "the trigger is at the bottom, after the main content");
+});
+
+test("the PDF upload sits in the voucher dialog and is rendered only with a voucher", () => {
+  const withBoth = renderPhonePage({ voucherEnabled: true, uploadEnabled: true, signedLinks: false, nonce: "n" });
+  assert.match(withBoth, /<section id="upload-section" class="panel" aria-labelledby="upload-heading" hidden>/);
+  assert.ok(withBoth.indexOf('<dialog id="voucher-dialog"') < withBoth.indexOf('id="upload-section"'), "inside the dialog");
+  const uploadOnly = renderPhonePage({ voucherEnabled: false, uploadEnabled: true, signedLinks: false, nonce: "n" });
+  assert.ok(!uploadOnly.includes('id="upload-section"'), "no upload without a voucher");
+  assert.ok(!uploadOnly.includes('id="voucher-open"'));
+});
+
+test("the script compiles for every combination of voucher, upload and signed links", () => {
+  for (const voucherEnabled of [false, true]) {
+    for (const uploadEnabled of [false, true]) {
+      for (const signedLinks of [false, true]) {
+        const html = renderPhonePage({ voucherEnabled, uploadEnabled, signedLinks, nonce: "abc123" });
+        const script = html.match(/<script nonce="abc123">([\s\S]*?)<\/script>/)[1];
+        assert.doesNotThrow(() => new vm.Script(script), `voucher ${voucherEnabled}, upload ${uploadEnabled}, signed ${signedLinks}`);
+        assert.ok(!/\$\{|`/.test(script), "no template leftovers in the script");
+      }
+    }
+  }
+});
+
+test("the CSP allows data: images for the wave background and nothing else new", async () => {
+  const { app, token } = await pageFor();
+  const res = await app.inject({ method: "GET", url: `/p/${token}` });
+  const csp = res.headers["content-security-policy"];
+  assert.match(csp, /img-src 'self' data:/);
+  assert.match(csp, /connect-src 'self'/);
+  assert.ok(!/script-src[^;]*data:/.test(csp), "no data: scripts");
 });
 
 test("the kiosk mode and the 60 s idle reset are in the script", async () => {
