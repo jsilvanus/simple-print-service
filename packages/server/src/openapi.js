@@ -362,6 +362,7 @@ export const openapiDocument = {
         responses: {
           204: { description: "Deleted" },
           404: { $ref: "#/components/responses/Error" },
+          409: { $ref: "#/components/responses/Error" },
         },
       },
     },
@@ -551,6 +552,7 @@ export const openapiDocument = {
           title: { type: "string", minLength: 1, maxLength: 200 },
           description: { type: "string", maxLength: 2000 },
           sides: { type: "string", enum: ["one-sided", "two-sided-long-edge", "two-sided-short-edge"], default: "one-sided" },
+          isActive: { type: "boolean" },
           enableOn: { type: ["string", "null"] },
           disableOn: { type: ["string", "null"] },
           designId: { type: ["string", "null"], pattern: "^[A-Za-z0-9_-]{3,64}$" },

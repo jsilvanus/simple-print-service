@@ -310,3 +310,15 @@ test("with a bearer verifier, includeInactive uses the bearer check as before", 
   const open = await makeTestApp({ verifyBearer: async () => {} });
   assert.equal((await open.app.inject({ method: "GET", url: "/api/v1/leaflets?includeInactive=true" })).statusCode, 200);
 });
+
+test("public delete answers 409 when print jobs refer to the leaflet", async () => {
+  const { app, db } = await makeTestApp({ resolveScope: () => "device:t" });
+  const created = await app.inject({ method: "POST", url: "/api/v1/leaflets", payload: { title: "X" } });
+  const id = created.json().id;
+  await db.query(
+    "INSERT INTO print_jobs (id, leaflet_id, scope, copies, color, sheets, status, created_at, updated_at) VALUES ('j1', $1, 'device:t', 1, 1, 1, 'DONE', 'a', 'a')",
+    [id],
+  );
+  const res = await app.inject({ method: "DELETE", url: `/api/v1/leaflets/${id}` });
+  assert.equal(res.statusCode, 409);
+});

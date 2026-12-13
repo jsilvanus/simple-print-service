@@ -1,0 +1,25 @@
+{
+  "name": "@simple-print/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "sipsi: command line client for the SiPSi API (leaflets, print jobs, supplies, devices, vouchers, limits, sticker, generators).",
+  "license": "EUPL-1.2",
+  "type": "module",
+  "bin": {
+    "sipsi": "./src/bin.js"
+  },
+  "main": "./src/cli.js",
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@simple-print/server": "workspace:*"
+  }
+}
