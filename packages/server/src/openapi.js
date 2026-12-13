@@ -157,6 +157,59 @@ export const openapiDocument = {
         },
       },
     },
+    "/api/v1/vouchers/redeem": {
+      post: {
+        summary: "Redeem a voucher code and PIN for a short-lived token (public; 404 when the voucher feature is off)",
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/VoucherRedeemInput" } } } },
+        responses: {
+          200: { description: "Token", content: { "application/json": { schema: { $ref: "#/components/schemas/VoucherRedeemed" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          401: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+          429: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/vouchers": {
+      get: {
+        summary: "List vouchers with used, left and state; never the PIN (admin)",
+        responses: {
+          200: { description: "Vouchers", content: { "application/json": { schema: { $ref: "#/components/schemas/VoucherList" } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+      post: {
+        summary: "Issue a voucher (admin); the code and PIN are returned once",
+        requestBody: { required: false, content: { "application/json": { schema: { $ref: "#/components/schemas/VoucherInput" } } } },
+        responses: {
+          201: { description: "Issued", content: { "application/json": { schema: { $ref: "#/components/schemas/VoucherIssued" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/vouchers/{id}/revoke": {
+      post: {
+        summary: "Revoke a voucher (admin); its token and code stop working",
+        parameters: [{ $ref: "#/components/parameters/VoucherId" }],
+        responses: {
+          200: { description: "Revoked", content: { "application/json": { schema: { $ref: "#/components/schemas/Voucher" } } } },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/vouchers/audit": {
+      get: {
+        summary: "Voucher audit log, newest first; filter with voucherId (admin)",
+        parameters: [{ name: "voucherId", in: "query", schema: { type: "string", format: "uuid" } }],
+        responses: {
+          200: { description: "Entries", content: { "application/json": { schema: { $ref: "#/components/schemas/VoucherAuditList" } } } },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/health": {
       get: {
         summary: "Health check",
@@ -287,12 +340,16 @@ export const openapiDocument = {
         },
       },
       post: {
-        summary: "Queue a print job within the caller's sheet quota",
+        summary: "Queue a print job within the caller's sheet quota, or paid from a voucher when X-Voucher-Token is sent",
+        parameters: [
+          { name: "X-Voucher-Token", in: "header", required: false, description: "Token from POST /api/v1/vouchers/redeem. The job then counts against the voucher's sheets, not the phone or device hourly limit; the global hourly cap still applies.", schema: { type: "string" } },
+        ],
         requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/JobInput" } } } },
         responses: {
           201: { description: "Queued", content: { "application/json": { schema: { $ref: "#/components/schemas/Job" } } } },
           400: { $ref: "#/components/responses/Error" },
           401: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
           429: { $ref: "#/components/responses/Error" },
         },
       },
@@ -312,6 +369,7 @@ export const openapiDocument = {
   components: {
     parameters: {
       LeafletId: { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+      VoucherId: { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
     },
     responses: {
       Error: { description: "Error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
@@ -466,6 +524,77 @@ export const openapiDocument = {
           device: { $ref: "#/components/schemas/Device" },
           token: { type: "string", description: "Shown once. Only its hash is stored." },
         },
+      },
+      Voucher: {
+        type: "object",
+        required: ["id", "code", "sheetsTotal", "sheetsUsed", "sheetsLeft", "expiresAt", "createdAt", "state"],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          code: { type: "string", description: "Eight characters from an alphabet without 0, 1, I, L and O" },
+          purpose: { type: ["string", "null"], maxLength: 200, description: "Free text; no personal data" },
+          sheetsTotal: { type: "integer" },
+          sheetsUsed: { type: "integer" },
+          sheetsLeft: { type: "integer" },
+          expiresAt: { type: "string" },
+          revokedAt: { type: ["string", "null"] },
+          createdAt: { type: "string" },
+          state: { type: "string", enum: ["active", "used", "expired", "revoked"] },
+        },
+      },
+      VoucherList: {
+        type: "object",
+        required: ["items"],
+        properties: { items: { type: "array", items: { $ref: "#/components/schemas/Voucher" } } },
+      },
+      VoucherInput: {
+        type: "object",
+        properties: {
+          sheets: { type: "integer", minimum: 1, maximum: 500, default: 50 },
+          expiresInDays: { type: "integer", minimum: 1, maximum: 365, default: 30 },
+          purpose: { type: ["string", "null"], maxLength: 200 },
+        },
+      },
+      VoucherIssued: {
+        type: "object",
+        required: ["voucher", "code", "pin"],
+        properties: {
+          voucher: { $ref: "#/components/schemas/Voucher" },
+          code: { type: "string", description: "Shown once" },
+          pin: { type: "string", pattern: "^[0-9]{6}$", description: "Shown once; only its scrypt hash is stored" },
+        },
+      },
+      VoucherRedeemInput: {
+        type: "object",
+        required: ["code", "pin"],
+        properties: { code: { type: "string" }, pin: { type: "string" } },
+      },
+      VoucherRedeemed: {
+        type: "object",
+        required: ["token", "expiresAt", "sheetsLeft"],
+        properties: {
+          token: { type: "string", description: "Send as X-Voucher-Token. Valid for 15 minutes." },
+          expiresAt: { type: "string" },
+          sheetsLeft: { type: "integer" },
+        },
+      },
+      VoucherAuditEntry: {
+        type: "object",
+        required: ["id", "at", "event"],
+        properties: {
+          id: { type: "integer" },
+          at: { type: "string" },
+          voucherId: { type: ["string", "null"] },
+          event: { type: "string", enum: ["issue", "redeem", "use", "revoke", "reject"] },
+          deviceScope: { type: ["string", "null"] },
+          sheets: { type: ["integer", "null"] },
+          jobId: { type: ["string", "null"] },
+          reason: { type: ["string", "null"], description: "For reject: locked, unknown-code, wrong-pin, revoked, expired or used-up" },
+        },
+      },
+      VoucherAuditList: {
+        type: "object",
+        required: ["items"],
+        properties: { items: { type: "array", items: { $ref: "#/components/schemas/VoucherAuditEntry" } } },
       },
       Error: {
         type: "object",

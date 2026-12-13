@@ -15,7 +15,8 @@ export function registerJobRoutes(app, { jobs, resolveScope }) {
   }
 
   app.post("/api/v1/jobs", async (request, reply) => {
-    const job = jobs.create(scopeOf(request), request.body);
+    // A valid X-Voucher-Token (see routes/vouchers.js) pays from the voucher instead of the scope quota.
+    const job = jobs.create(scopeOf(request), request.body, { voucherId: request.voucher?.id ?? null });
     return reply.code(201).send(job);
   });
 
