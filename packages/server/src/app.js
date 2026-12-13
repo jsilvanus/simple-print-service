@@ -7,7 +7,11 @@ import { registerLeafletRoutes } from "./routes/leaflets.js";
 import { openapiDocument } from "./openapi.js";
 import { createQuota } from "./quota.js";
 import { createSettingsStore, createStickerStore } from "./settings.js";
-import { createPhoneSessions, createScopeResolver } from "./phone-session.js";
+import { createPhoneSessions } from "./phone-session.js";
+import { createCallers } from "./caller.js";
+import { createAuditLog, DEFAULT_AUDIT_RETENTION_DAYS } from "./audit.js";
+import { createServiceAdmin } from "./services.js";
+import { registerAdminServiceRoutes } from "./routes/admin-services.js";
 import { createRateLimiter } from "./rate-limit.js";
 import { registerPhoneRoutes } from "./routes/phone-page.js";
 import { registerAdminSettingsRoutes } from "./routes/admin-settings.js";
@@ -38,8 +42,14 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
  * @param {number} [options.maxPdfBytes]
  * @param {boolean} [options.logger]
  * @param {(request: import("fastify").FastifyRequest) => Promise<string | null>} [options.resolveScope]
- *   Maps a request to who prints ("phone:..." or "device:..."). Default: the phone session cookie
- *   and the device bearer tokens (see phone-session.js).
+ *   Tests only: maps a request to a scope ("phone:...", "device:..."). Without it the caller resolver
+ *   (caller.js) decides: phone session cookie, device token, or Tunnus service token.
+ * @param {ReturnType<import("./bearer-auth.js").createBearerAuth> | null} [options.bearer]
+ *   Verifies RS256 tokens from the issuer (SIPSI_TUNNUS_ISSUER). Needed for service tokens.
+ * @param {string | null} [options.serviceResource] SIPSI_SERVICE_RESOURCE: the audience of service tokens.
+ *   Null: service tokens are refused (401).
+ * @param {"on" | "off"} [options.servicePrinting] SIPSI_SERVICE_PRINTING: "off" answers 503 to every service caller.
+ * @param {number} [options.auditRetentionDays] SIPSI_AUDIT_RETENTION_DAYS (default 90), used by purgeRecords().
  * @param {Partial<import("./quota.js").DEFAULT_LIMITS>} [options.limits]
  *   Fixed hourly limits for tests. Without it, the limits are read from the settings (admin page).
  * @param {string | null} [options.sessionSecret] HMAC key for phone session cookies (SIPSI_SESSION_SECRET).
@@ -82,6 +92,10 @@ export async function buildApp({
   verifyBearer = null,
   pdfRenderer = undefined,
   resolveScope: resolveScopeOption = null,
+  bearer = null,
+  serviceResource = null,
+  servicePrinting = "on",
+  auditRetentionDays = DEFAULT_AUDIT_RETENTION_DAYS,
   sessionSecret = null,
   publicUrl = null,
   secureCookies = false,
@@ -95,7 +109,8 @@ export async function buildApp({
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof HttpError) {
-      return reply.code(error.status).send({ error: error.message });
+      for (const [name, value] of Object.entries(error.headers ?? {})) reply.header(name, value);
+      return reply.code(error.status).send(error.details ? { error: error.message, details: error.details } : { error: error.message });
     }
     if (error.code === "FST_REQ_FILE_TOO_LARGE") {
       return reply.code(413).send({ error: "PDF is too large" });
@@ -161,7 +176,21 @@ export async function buildApp({
     currentStickerToken: () => stickers.current(),
     secure: secureCookies,
   });
-  const resolveScope = resolveScopeOption ?? createScopeResolver({ devices, sessions });
+  const audit = createAuditLog({ db, retentionDays: auditRetentionDays });
+  const callers = createCallers({ bearer, serviceResource, servicePrinting, devices, sessions, audit });
+  /** Who is calling (phone, device or service). The test option replaces it with a plain scope. */
+  const callerOf = resolveScopeOption
+    ? async (request) => {
+        const scope = await resolveScopeOption(request);
+        return scope ? { kind: "custom", scope, service: null } : null;
+      }
+    : callers.resolveCaller;
+  /** Scope for the phone and voucher routes, which are for people: a service token is refused there. */
+  const personalScope = async (request) => {
+    const caller = await callerOf(request);
+    if (caller?.service) throw new HttpError(403, "scope");
+    return caller?.scope ?? null;
+  };
   const limiter = createRateLimiter({ limit: rateLimitPerMinute });
   /** @type {ReturnType<typeof createAgentHub> | null} */
   let hub = null;
@@ -170,11 +199,12 @@ export async function buildApp({
     quota,
     leaflets: store,
     vouchers,
+    audit,
     onCreated: () => hub?.dispatch(),
     isDispatched: (id) => hub?.isSent(id) ?? false,
   });
   hub = createAgentHub({ jobs, devices, linkSecret, log: (m) => app.log.info(m) });
-  registerJobRoutes(app, { jobs, resolveScope });
+  registerJobRoutes(app, { jobs, callerOf, requireGrant: callers.requireGrant, leaflets: store });
   // Always built: the purge also clears uploads made while the feature was on. Routes need the switch too.
   const uploads = createVoucherUploads({
     db,
@@ -189,10 +219,10 @@ export async function buildApp({
   registerVoucherUploadRoutes(app, {
     uploads: phonePdfUpload && voucherSecret !== null ? uploads : null,
     voucherSecret,
-    resolveScope,
+    resolveScope: personalScope,
   });
   const scopeOf = async (request) => {
-    const scope = await resolveScope(request);
+    const scope = await personalScope(request);
     if (!scope) throw new HttpError(401, "sign in with a phone session or a device token");
     return scope;
   };
@@ -214,9 +244,16 @@ export async function buildApp({
   registerAdminJobRoutes(app, { jobs, devices, resolveAdmin, isConnected: (id) => hub.isConnected(id) });
   registerAdminVoucherRoutes(app, { vouchers, resolveAdmin });
   registerAdminGeneratorRoutes(app, { generators, resolveAdmin });
+  const services = createServiceAdmin({ db, settings });
+  registerAdminServiceRoutes(app, { services, audit, settings, serviceResource, servicePrinting, resolveAdmin });
   if (adminAuth) registerAdminAuthRoutes(app, adminAuth);
   registerAdminPage(app);
-  app.decorate("sipsi", { devices, jobs, hub, vouchers, settings, stickers, generators, uploads });
+  /** Removes audit rows past their retention and idempotency keys past 24 hours. Run hourly by index.js. */
+  const purgeRecords = async () => ({
+    audit: await audit.purge(),
+    idempotency: await jobs.purgeIdempotencyKeys(),
+  });
+  app.decorate("sipsi", { devices, jobs, hub, vouchers, settings, stickers, generators, uploads, audit, services, purgeRecords });
 
   return app;
 }

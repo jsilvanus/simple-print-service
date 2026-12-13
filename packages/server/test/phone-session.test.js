@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { createPhoneSessions, createScopeResolver, PHONE_SESSION_SECONDS } from "../src/phone-session.js";
+import { createPhoneSessions, PHONE_SESSION_SECONDS } from "../src/phone-session.js";
 import { fakePdf, makeTestApp, multipartFile } from "./helpers.js";
 
 const SECRET = "session-secret-for-tests-0123456789";
@@ -147,19 +147,4 @@ test("createPhoneSessions: a session is refused once its two hours are over", as
   assert.equal(await sessions.verify(`sipsi_phone=${value}`), id, "still valid one second before the end");
   t += 2000;
   assert.equal(await sessions.verify(`sipsi_phone=${value}`), null, "expired");
-});
-
-test("createScopeResolver: a phone cookie beats no header, a device token beats a cookie", async () => {
-  const sessions = createPhoneSessions({ secret: SECRET, currentStickerToken: async () => "tok" });
-  const { setCookie } = await sessions.issue();
-  const cookie = setCookie.split(";")[0];
-  const id = cookie.slice("sipsi_phone=".length).split(".")[0];
-  const devices = { verify: async (token) => (token === "device-token-0123456789" ? { id: "dev-1" } : null) };
-  const resolve = createScopeResolver({ devices, sessions });
-  assert.equal(await resolve({ headers: { cookie } }), `phone:${id}`);
-  assert.equal(await resolve({ headers: { cookie, authorization: "Bearer device-token-0123456789" } }), "device:dev-1");
-  assert.equal(await resolve({ headers: { authorization: "Bearer device-token-0123456789" } }), "device:dev-1");
-  assert.equal(await resolve({ headers: {} }), null);
-  // An admin JWT (or any non-device bearer) does not block the phone cookie.
-  assert.equal(await resolve({ headers: { cookie, authorization: "Bearer aaa.bbb.ccc" } }), `phone:${id}`);
 });

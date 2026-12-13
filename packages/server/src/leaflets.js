@@ -67,6 +67,13 @@ function checkSides(value, fallback) {
   return value;
 }
 
+/** serviceAllowed: a boolean; absent keeps the fallback (false on create). */
+function checkServiceAllowed(value, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") throw new HttpError(400, "serviceAllowed must be true or false");
+  return value;
+}
+
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 function parseGateMs(value, bound) {
@@ -126,6 +133,8 @@ export function toLeafletDto(row, nowMs = Date.now()) {
     pdfUrl: row.storage_key ? `/api/v1/leaflets/${row.id}/pdf` : null,
     generatedKind: row.generated_kind ?? null,
     generatedAt: row.generated_at ?? null,
+    // Service clients (Tunnus service tokens) may only print leaflets flagged here (docs/service-tokens-plan.md).
+    serviceAllowed: Number(row.service_allowed ?? 0) === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -255,6 +264,12 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       return Boolean(row && row.storage_key);
     },
 
+    /** True when a service client may print this leaflet (admin flag serviceAllowed). */
+    async isServiceAllowed(id) {
+      const row = await selectOne(id);
+      return Boolean(row && Number(row.service_allowed ?? 0) === 1);
+    },
+
     /** True when the leaflet has a PDF and is within its enableOn/disableOn window. */
     async isActive(id, nowMs = Date.now()) {
       const row = await selectOne(id);
@@ -272,6 +287,7 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       const isActive = input.isActive === undefined ? true : Boolean(input.isActive);
       const designId = checkDesignId(input.designId, null);
       const tags = checkTags(input.tags, []);
+      const serviceAllowed = checkServiceAllowed(input.serviceAllowed, false);
       if (enableOn && disableOn && parseGateMs(disableOn, "end") < parseGateMs(enableOn, "start")) {
         throw new HttpError(400, "disableOn must be on or after enableOn");
       }
@@ -281,8 +297,8 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
         await q("SELECT pg_advisory_xact_lock($1)", [POSITION_LOCK]);
         const { rows } = await q("SELECT COALESCE(MAX(position), 0)::int + 1 AS next FROM leaflets");
         await q(
-          "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, is_active, canva_design_id, tags, position, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-          [id, title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), rows[0].next, stamp, stamp],
+          "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, is_active, canva_design_id, tags, position, created_at, updated_at, service_allowed) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+          [id, title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), rows[0].next, stamp, stamp, serviceAllowed ? 1 : 0],
         );
       });
       return toLeafletDto(await requireRow(id));
@@ -330,12 +346,13 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       const isActive = input.isActive === undefined ? row.is_active !== 0 : Boolean(input.isActive);
       const designId = checkDesignId(input.designId, row.canva_design_id ?? null);
       const tags = checkTags(input.tags, parseTags(row.tags));
+      const serviceAllowed = checkServiceAllowed(input.serviceAllowed, Number(row.service_allowed ?? 0) === 1);
       if (enableOn && disableOn && parseGateMs(disableOn, "end") < parseGateMs(enableOn, "start")) {
         throw new HttpError(400, "disableOn must be on or after enableOn");
       }
       await db.query(
-        "UPDATE leaflets SET title = $1, description = $2, sides = $3, enable_on = $4, disable_on = $5, is_active = $6, canva_design_id = $7, tags = $8, updated_at = $9 WHERE id = $10",
-        [title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), now(), id],
+        "UPDATE leaflets SET title = $1, description = $2, sides = $3, enable_on = $4, disable_on = $5, is_active = $6, canva_design_id = $7, tags = $8, updated_at = $9, service_allowed = $10 WHERE id = $11",
+        [title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), now(), serviceAllowed ? 1 : 0, id],
       );
       return toLeafletDto(await requireRow(id));
     },

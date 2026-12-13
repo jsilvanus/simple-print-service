@@ -71,7 +71,7 @@ const PAGE = `<!doctype html>
 
   <section aria-labelledby="limits-heading">
     <h2 id="limits-heading">Rajat</h2>
-    <p class="muted">Arkkia tunnissa. Puhelin: yksi puhelinistunto. Laite: tabletti tai kioski. Koko printteri: kaikki yhteensä. Arvo 0 pysäyttää tulostuksen kyseiseltä osalta.</p>
+    <p class="muted">Arkkia tunnissa. Puhelin: yksi puhelinistunto. Laite: tabletti tai kioski. Palvelu: yksi palvelutunnus (oma raja voidaan antaa alla). Palvelut yhteensä: kaikki palvelut yhteensä, ja loput koko printterin rajasta jäävät puhelimille. Koko printteri: kaikki yhteensä. Arvo 0 pysäyttää tulostuksen kyseiseltä osalta.</p>
     <form id="limits-form" aria-labelledby="limits-heading">
       <div class="field">
         <label for="lim-phone">Puhelin, arkkia tunnissa</label><br>
@@ -85,9 +85,60 @@ const PAGE = `<!doctype html>
         <label for="lim-global">Koko printteri, arkkia tunnissa</label><br>
         <input id="lim-global" name="globalPerHour" type="number" min="0" max="10000" step="1" required>
       </div>
+      <div class="field">
+        <label for="lim-svc-hour">Palvelu (kukin tunnus), arkkia tunnissa</label><br>
+        <input id="lim-svc-hour" name="servicePerHour" type="number" min="0" max="10000" step="1" required>
+      </div>
+      <div class="field">
+        <label for="lim-svc-day">Palvelu (kukin tunnus), arkkia vuorokaudessa</label><br>
+        <input id="lim-svc-day" name="servicePerDay" type="number" min="0" max="10000" step="1" required>
+      </div>
+      <div class="field">
+        <label for="lim-svc-total">Kaikki palvelut yhteensä, arkkia tunnissa</label><br>
+        <input id="lim-svc-total" name="serviceTotalPerHour" type="number" min="0" max="10000" step="1" required>
+      </div>
       <button type="submit">Tallenna rajat</button>
     </form>
     <div id="limits-status" class="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <section aria-labelledby="services-heading">
+    <h2 id="services-heading">Palvelut</h2>
+    <p class="muted">Palvelutunnukset (Tunnus, client_credentials) tulostavat ilman henkilöä. Ne näkyvät tässä, kun ne ovat tulostaneet tai yrittäneet tulostaa. Arkkimäärät ovat arkkia tunnissa ja viimeiset 24 tuntia.</p>
+    <p id="services-kill" class="warn" role="status" aria-live="polite"></p>
+    <div class="wide">
+      <table>
+        <caption class="muted" style="text-align: left;">Palvelutunnukset</caption>
+        <thead><tr>
+          <th scope="col">Tunnus</th>
+          <th scope="col">Viimeisin työ</th>
+          <th scope="col">Arkkia tunnissa</th>
+          <th scope="col">Arkkia 24 h</th>
+          <th scope="col">Hylätyt 24 h</th>
+          <th scope="col">Rajat tunnissa / vuorokaudessa</th>
+          <th scope="col"><span class="muted">Toiminnot</span></th>
+        </tr></thead>
+        <tbody id="services"></tbody>
+      </table>
+    </div>
+    <form id="services-limits-form" aria-labelledby="services-limits-heading">
+      <h3 id="services-limits-heading" style="font-size: 1rem; margin: 16px 0 8px;">Rajat palvelutunnukselle</h3>
+      <p class="muted">Tyhjä kenttä poistaa oman rajan, jolloin käytetään yleistä rajaa.</p>
+      <div class="field">
+        <label for="svc-id">Palvelutunnus</label><br>
+        <input id="svc-id" type="text" required maxlength="128" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="svc-hour">Arkkia tunnissa</label><br>
+        <input id="svc-hour" type="number" min="0" max="10000" step="1">
+      </div>
+      <div class="field">
+        <label for="svc-day">Arkkia vuorokaudessa</label><br>
+        <input id="svc-day" type="number" min="0" max="10000" step="1">
+      </div>
+      <button type="submit">Tallenna palvelun rajat</button>
+    </form>
+    <div id="services-status" class="status" role="status" aria-live="polite"></div>
   </section>
 
   <section aria-labelledby="leaflets-heading">
@@ -125,6 +176,7 @@ const PAGE = `<!doctype html>
           <th scope="col">Tila</th>
           <th scope="col">Sivuja</th>
           <th scope="col">PDF</th>
+          <th scope="col">Palveluille</th>
           <th scope="col"><span class="muted">Toiminnot</span></th>
         </tr></thead>
         <tbody id="leaflets"></tbody>
@@ -378,6 +430,19 @@ const PAGE = `<!doctype html>
     pdf.appendChild(upload);
     tr.appendChild(pdf);
 
+    // Service clients (Tunnus service tokens) may print only leaflets with this flag.
+    const service = document.createElement("td");
+    service.appendChild(document.createTextNode(leaflet.serviceAllowed ? "sallittu " : "ei "));
+    const serviceToggle = button(
+      leaflet.serviceAllowed ? "Estä palveluilta" : "Salli palveluille",
+      (leaflet.serviceAllowed ? "Estä palveluilta esite " : "Salli palveluille esite ") + leaflet.title,
+      () => saveLeaflet(leaflet, { serviceAllowed: !leaflet.serviceAllowed }, (leaflet.serviceAllowed ? "Esite estetty palveluilta: " : "Esite sallittu palveluille: ") + leaflet.title, [leaflet.id + ":service"]),
+      "secondary",
+    );
+    serviceToggle.dataset.key = leaflet.id + ":service";
+    service.appendChild(serviceToggle);
+    tr.appendChild(service);
+
     const actions = document.createElement("td");
     actions.className = "actions";
     const up = button("Siirrä ylös", "Siirrä ylös: " + leaflet.title, () => move(index, -1), "secondary");
@@ -526,7 +591,17 @@ const PAGE = `<!doctype html>
   function scopeLabel(scope) {
     if (scope && scope.startsWith("phone:")) return "puhelin";
     if (scope && scope.startsWith("device:")) return "laite";
+    if (scope && scope.startsWith("service:")) return "palvelu " + scope.slice(8);
     return "tuntematon";
+  }
+
+  /** The actor from the log: a service client (its id is not personal), a device, or the phone. */
+  function actorLabel(job) {
+    const actor = job.actor || "";
+    if (actor.startsWith("service:")) return "palvelu " + actor.slice(8);
+    if (actor === "phone") return "puhelin";
+    if (actor.startsWith("device:")) return "laite";
+    return scopeLabel(job.scope);
   }
 
   function jobsUrl(before) {
@@ -544,7 +619,7 @@ const PAGE = `<!doctype html>
     tr.appendChild(cell(job.leafletTitle || "(poistettu esite)"));
     tr.appendChild(cell(String(job.copies)));
     tr.appendChild(cell(String(job.sheets)));
-    tr.appendChild(cell(scopeLabel(job.scope)));
+    tr.appendChild(cell(actorLabel(job)));
     let statusText = JOB_LABELS[job.status] || job.status;
     if (job.error) statusText += ": " + job.error;
     tr.appendChild(cell(statusText));
@@ -860,7 +935,14 @@ const PAGE = `<!doctype html>
   });
 
   /* ---- Rajat ---- */
-  const LIMIT_FIELDS = { phonePerHour: "lim-phone", devicePerHour: "lim-device", globalPerHour: "lim-global" };
+  const LIMIT_FIELDS = {
+    phonePerHour: "lim-phone",
+    devicePerHour: "lim-device",
+    globalPerHour: "lim-global",
+    servicePerHour: "lim-svc-hour",
+    servicePerDay: "lim-svc-day",
+    serviceTotalPerHour: "lim-svc-total",
+  };
 
   function sayLimits(text) { $("limits-status").textContent = text; }
 
@@ -890,6 +972,71 @@ const PAGE = `<!doctype html>
       sayLimits("Rajat tallennettu.");
     } catch (error) {
       sayLimits("Tallennus epäonnistui: " + error.message);
+    }
+  });
+
+  /* ---- Palvelut ---- */
+  const SVC_API = "/api/v1/admin/services";
+  function sayServices(text) { $("services-status").textContent = text; }
+
+  function serviceRow(item) {
+    const tr = document.createElement("tr");
+    tr.appendChild(cell(item.clientId));
+    tr.appendChild(cell(item.lastJobAt ? fmtStamp(item.lastJobAt) : "–"));
+    tr.appendChild(cell(String(item.sheetsLastHour)));
+    tr.appendChild(cell(String(item.sheetsLastDay)));
+    tr.appendChild(cell(String(item.refusalsLastDay) + " (tunnuksia hylätty: " + item.rejectedTokensLastDay + ")"));
+    tr.appendChild(cell(item.perHour + " / " + item.perDay + (item.overridden ? " (oma raja)" : "")));
+    const actions = document.createElement("td");
+    actions.className = "actions";
+    actions.appendChild(button("Muokkaa rajoja", "Muokkaa rajoja: " + item.clientId, () => {
+      $("svc-id").value = item.clientId;
+      $("svc-hour").value = "";
+      $("svc-day").value = "";
+      $("svc-hour").focus();
+    }, "secondary"));
+    tr.appendChild(actions);
+    return tr;
+  }
+
+  async function loadServices() {
+    try {
+      const data = await call(SVC_API);
+      $("services-kill").textContent = data.printing === "off"
+        ? "Palvelutulostus on POIS PÄÄLTÄ (ympäristömuuttuja SIPSI_SERVICE_PRINTING=off). Palvelut saavat virheen 503. Asetus muutetaan palvelimen ympäristössä, ei tältä sivulta."
+        : data.tokensEnabled
+          ? "Palvelutulostus on päällä. Sen voi kytkeä pois ympäristömuuttujalla SIPSI_SERVICE_PRINTING=off (palvelimen asetus, ei tältä sivulta)."
+          : "Palvelutunnukset eivät ole käytössä (SIPSI_SERVICE_RESOURCE puuttuu palvelimen asetuksista).";
+      const tbody = $("services");
+      tbody.textContent = "";
+      data.items.forEach((item) => tbody.appendChild(serviceRow(item)));
+      if (!data.items.length) sayServices("Palvelutunnuksia ei ole vielä tulostanut.");
+    } catch (error) {
+      sayServices("Palveluiden haku epäonnistui: " + error.message);
+    }
+  }
+
+  $("services-limits-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const id = $("svc-id").value.trim();
+    const parse = (value) => {
+      const text = value.trim();
+      if (text === "") return null;
+      const n = Number(text);
+      return Number.isInteger(n) && n >= 0 && n <= 10000 ? n : undefined;
+    };
+    const perHour = parse($("svc-hour").value);
+    const perDay = parse($("svc-day").value);
+    if (perHour === undefined || perDay === undefined) {
+      sayServices("Jokaisen rajan on oltava kokonaisluku 0:sta 10000:een, tai tyhjä.");
+      return;
+    }
+    try {
+      await call(SVC_API + "/" + encodeURIComponent(id) + "/limits", { method: "PUT", body: JSON.stringify({ perHour, perDay }) });
+      sayServices("Palvelun rajat tallennettu: " + id);
+      await loadServices();
+    } catch (error) {
+      sayServices("Tallennus epäonnistui: " + error.message);
     }
   });
 
@@ -999,6 +1146,7 @@ const PAGE = `<!doctype html>
   load();
   loadSticker();
   loadLimits();
+  loadServices();
   loadLeaflets();
   loadJobs(false);
   loadSupplies();
