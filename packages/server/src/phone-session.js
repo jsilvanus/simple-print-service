@@ -69,26 +69,3 @@ export function createPhoneSessions({ secret, currentStickerToken, secure = fals
     },
   };
 }
-
-/**
- * Who is asking for a print job: a device token (Authorization: Bearer, kiosk or tablet) gives
- * "device:<id>"; a phone session cookie gives "phone:<id>"; anything else gives null (401 on job
- * routes). A bearer header that is not a device token (for example an admin JWT) is ignored, so
- * the cookie can still count.
- * @param {{
- *   devices: { verify: (token: string) => Promise<{ id: string } | null> },
- *   sessions: ReturnType<typeof createPhoneSessions>,
- * }} deps
- * @returns {(request: import("fastify").FastifyRequest) => Promise<string | null>}
- */
-export function createScopeResolver({ devices, sessions }) {
-  return async (request) => {
-    const auth = request.headers?.authorization;
-    if (typeof auth === "string" && auth.startsWith("Bearer ")) {
-      const device = await devices.verify(auth.slice(7).trim());
-      if (device) return `device:${device.id}`;
-    }
-    const phone = await sessions.verify(request.headers?.cookie);
-    return phone ? `phone:${phone}` : null;
-  };
-}

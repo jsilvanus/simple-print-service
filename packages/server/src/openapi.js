@@ -456,17 +456,67 @@ export const openapiDocument = {
         },
       },
       post: {
-        summary: "Queue a print job within the caller's sheet quota, or paid from a voucher when X-Voucher-Token is sent",
+        summary: "Queue a print job within the caller's sheet quota, or paid from a voucher when X-Voucher-Token is sent. Service callers (Bearer service token) need print:submit and send Idempotency-Key",
         parameters: [
-          { name: "X-Voucher-Token", in: "header", required: false, description: "Token from POST /api/v1/vouchers/redeem. The job then counts against the voucher's sheets, not the phone or device hourly limit; the global hourly cap still applies.", schema: { type: "string" } },
+          { name: "X-Voucher-Token", in: "header", required: false, description: "Token from POST /api/v1/vouchers/redeem. The job then counts against the voucher's sheets, not the phone or device hourly limit; the global hourly cap still applies. Ignored for service callers.", schema: { type: "string" } },
+          { name: "Idempotency-Key", in: "header", required: false, description: "Required for service callers (Bearer service token). 1 to 128 visible ASCII characters. A repeat within 24 hours answers 200 with the original job, queues nothing and charges no sheets. Use one key per print request, and send the same key when retrying.", schema: { type: "string", minLength: 1, maxLength: 128 } },
         ],
         requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/JobInput" } } } },
         responses: {
           201: { description: "Queued", content: { "application/json": { schema: { $ref: "#/components/schemas/Job" } } } },
+          200: { description: "Idempotent replay: the original job (service callers only)", content: { "application/json": { schema: { $ref: "#/components/schemas/Job" } } } },
           400: { $ref: "#/components/responses/Error" },
           401: { $ref: "#/components/responses/Error" },
+          403: { description: "Scope missing (error \"scope\"), or leaflet not allowed for services (error \"leaflet not allowed for services\")", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          429: { description: "Quota or queue refused; Retry-After in seconds, details with limit and used", headers: { "Retry-After": { schema: { type: "integer" } } }, content: { "application/json": { schema: { $ref: "#/components/schemas/QuotaError" } } } },
+          503: { description: "Service printing is switched off (SIPSI_SERVICE_PRINTING=off)", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+        },
+      },
+    },
+    "/api/v1/service/leaflets": {
+      get: {
+        summary: "Leaflets service clients may print (serviceAllowed, active, with a PDF). Service callers need print:read",
+        responses: {
+          200: { description: "Leaflets", content: { "application/json": { schema: { type: "object", required: ["items"], properties: { items: { type: "array", items: { type: "object", required: ["id", "title", "sides", "pageCount"], properties: { id: { type: "string" }, title: { type: "string" }, sides: { type: "string" }, pageCount: { type: ["integer", "null"] } } } } } } } } },
+          401: { $ref: "#/components/responses/Error" },
           403: { $ref: "#/components/responses/Error" },
-          429: { $ref: "#/components/responses/Error" },
+          503: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/services": {
+      get: {
+        summary: "Service clients that have printed (last job, sheets per hour and day, refusals), their limits, and the kill switch state (admin)",
+        responses: {
+          200: { description: "Services", content: { "application/json": { schema: { $ref: "#/components/schemas/ServiceList" } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/services/{clientId}/limits": {
+      put: {
+        summary: "Per-client limits for one service client (admin); a field not sent keeps its override, null removes it",
+        parameters: [{ name: "clientId", in: "path", required: true, schema: { type: "string" } }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/ServiceLimitsInput" } } } },
+        responses: {
+          200: { description: "Limits after the change", content: { "application/json": { schema: { type: "object", properties: { clientId: { type: "string" }, perHour: { type: "integer" }, perDay: { type: "integer" }, overridden: { type: "boolean" } } } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/audit": {
+      get: {
+        summary: "Audit log, newest first (admin only). Rows are kept SIPSI_AUDIT_RETENTION_DAYS days (default 90)",
+        parameters: [
+          { name: "actorType", in: "query", required: false, schema: { type: "string", enum: ["service", "phone", "device", "unknown"] } },
+          { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 200, default: 50 } },
+          { name: "before", in: "query", required: false, description: "nextBefore of the previous page", schema: { type: "string" } },
+        ],
+        responses: {
+          200: { description: "Audit rows", content: { "application/json": { schema: { $ref: "#/components/schemas/AuditList" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
         },
       },
     },
@@ -501,11 +551,14 @@ export const openapiDocument = {
       },
       Limits: {
         type: "object",
-        required: ["phonePerHour", "devicePerHour", "globalPerHour"],
+        required: ["phonePerHour", "devicePerHour", "globalPerHour", "servicePerHour", "servicePerDay", "serviceTotalPerHour"],
         properties: {
           phonePerHour: { type: "integer", minimum: 0, maximum: 10000, default: 10 },
           devicePerHour: { type: "integer", minimum: 0, maximum: 10000, default: 20 },
           globalPerHour: { type: "integer", minimum: 0, maximum: 10000, default: 60 },
+          servicePerHour: { type: "integer", minimum: 0, maximum: 10000, default: 30, description: "Sheets per hour for each service client (overridable per client)" },
+          servicePerDay: { type: "integer", minimum: 0, maximum: 10000, default: 100, description: "Sheets per 24 hours for each service client (overridable per client)" },
+          serviceTotalPerHour: { type: "integer", minimum: 0, maximum: 10000, default: 40, description: "Sheets per hour for all service clients together; the rest of the global cap stays for phones and devices" },
         },
       },
       LimitsInput: {
@@ -516,6 +569,83 @@ export const openapiDocument = {
           phonePerHour: { type: "integer", minimum: 0, maximum: 10000 },
           devicePerHour: { type: "integer", minimum: 0, maximum: 10000 },
           globalPerHour: { type: "integer", minimum: 0, maximum: 10000 },
+          servicePerHour: { type: "integer", minimum: 0, maximum: 10000 },
+          servicePerDay: { type: "integer", minimum: 0, maximum: 10000 },
+          serviceTotalPerHour: { type: "integer", minimum: 0, maximum: 10000 },
+        },
+      },
+      ServiceClient: {
+        type: "object",
+        required: ["clientId", "lastJobAt", "sheetsLastHour", "sheetsLastDay", "refusalsLastDay", "rejectedTokensLastDay", "perHour", "perDay", "overridden"],
+        properties: {
+          clientId: { type: "string", description: "Tunnus client id of the service (no secret)" },
+          lastJobAt: { type: ["string", "null"] },
+          sheetsLastHour: { type: "integer" },
+          sheetsLastDay: { type: "integer", description: "Last 24 hours" },
+          refusalsLastDay: { type: "integer", description: "Quota, queue and scope refusals in the last 24 hours" },
+          rejectedTokensLastDay: { type: "integer" },
+          perHour: { type: "integer", description: "Effective hourly limit (override or default)" },
+          perDay: { type: "integer", description: "Effective daily limit (override or default)" },
+          overridden: { type: "boolean" },
+        },
+      },
+      ServiceList: {
+        type: "object",
+        required: ["printing", "tokensEnabled", "limits", "items"],
+        properties: {
+          printing: { type: "string", enum: ["on", "off"], description: "SIPSI_SERVICE_PRINTING; off answers 503 to service callers. Change it in the environment, not here" },
+          tokensEnabled: { type: "boolean", description: "False when SIPSI_SERVICE_RESOURCE is not set: service tokens are refused" },
+          limits: { $ref: "#/components/schemas/Limits" },
+          items: { type: "array", items: { $ref: "#/components/schemas/ServiceClient" } },
+        },
+      },
+      ServiceLimitsInput: {
+        type: "object",
+        additionalProperties: false,
+        minProperties: 1,
+        properties: {
+          perHour: { type: ["integer", "null"], minimum: 0, maximum: 10000, description: "null removes this override; a field not sent keeps its override" },
+          perDay: { type: ["integer", "null"], minimum: 0, maximum: 10000, description: "null removes this override; a field not sent keeps its override" },
+        },
+      },
+      AuditEntry: {
+        type: "object",
+        required: ["id", "at", "actorType", "action"],
+        properties: {
+          id: { type: "integer" },
+          at: { type: "string" },
+          actorType: { type: "string", enum: ["service", "phone", "device", "unknown"] },
+          actorId: { type: ["string", "null"], description: "Client id for services, device id for devices; never a person" },
+          action: { type: "string", enum: ["job.create", "job.refused.quota", "job.refused.scope", "token.rejected"] },
+          jobId: { type: ["string", "null"] },
+          leafletId: { type: ["string", "null"] },
+          sheets: { type: ["integer", "null"] },
+          reason: { type: ["string", "null"], description: "For refusals: quota reason (service, service-day, service-total, global, queue) or the missing grant; for token.rejected: why" },
+          jti: { type: ["string", "null"], description: "Token id, when the token had one" },
+        },
+      },
+      AuditList: {
+        type: "object",
+        required: ["items", "nextBefore"],
+        properties: {
+          items: { type: "array", items: { $ref: "#/components/schemas/AuditEntry" } },
+          nextBefore: { type: ["string", "null"], description: "Pass as before= for the next (older) page" },
+        },
+      },
+      QuotaError: {
+        type: "object",
+        required: ["error"],
+        properties: {
+          error: { type: "string" },
+          details: {
+            type: "object",
+            required: ["limit", "used"],
+            properties: {
+              limit: { type: "integer" },
+              used: { type: "integer" },
+              reason: { type: "string", enum: ["scope", "service", "service-day", "service-total", "global", "queue"] },
+            },
+          },
         },
       },
       DownloadLink: {
@@ -569,6 +699,7 @@ export const openapiDocument = {
           isActive: { type: "boolean" },
           tags: { type: "array", items: { type: "string", maxLength: 50 } },
           generatedKind: { type: ["string", "null"], enum: ["church-year", "event-list", null], description: "Set on leaflets a generator feeds; a refresh replaces their PDF in place" },
+          serviceAllowed: { type: "boolean", description: "Service clients (Tunnus service tokens) may print this leaflet. Off by default" },
           generatedAt: { type: ["string", "null"] },
           createdAt: { type: "string" },
           updatedAt: { type: "string" },
@@ -591,6 +722,7 @@ export const openapiDocument = {
           disableOn: { type: ["string", "null"] },
           designId: { type: ["string", "null"], pattern: "^[A-Za-z0-9_-]{3,64}$" },
           tags: { type: "array", items: { type: "string", maxLength: 50 }, maxItems: 20 },
+          serviceAllowed: { type: "boolean" },
         },
       },
       LeafletPatch: {
@@ -603,6 +735,7 @@ export const openapiDocument = {
           disableOn: { type: ["string", "null"] },
           designId: { type: ["string", "null"], pattern: "^[A-Za-z0-9_-]{3,64}$" },
           tags: { type: ["array", "null"], items: { type: "string", maxLength: 50 }, maxItems: 20 },
+          serviceAllowed: { type: "boolean", description: "Allow service clients to print this leaflet (admin toggle)" },
         },
       },
       Job: {
@@ -636,10 +769,11 @@ export const openapiDocument = {
       },
       AdminJob: {
         allOf: [{ $ref: "#/components/schemas/Job" }],
-        required: ["leafletTitle", "scope"],
+        required: ["leafletTitle", "scope", "actor"],
         properties: {
           leafletTitle: { type: ["string", "null"] },
-          scope: { type: "string", description: "Who prints: phone:... or device:..." },
+          scope: { type: "string", description: "Who prints: phone:..., device:... or service:<client_id>" },
+          actor: { type: ["string", "null"], description: "Who the job is attributed to: phone, device:<id> or service:<client_id>. Null for jobs made before the audit log" },
         },
       },
       AdminJobList: {

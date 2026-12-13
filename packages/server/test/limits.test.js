@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fakePdf, makeTestApp, multipartFile } from "./helpers.js";
 
 const SESSION_SECRET = "session-secret-for-tests-0123456789";
-const DEFAULTS = { phonePerHour: 10, devicePerHour: 20, globalPerHour: 60 };
+const DEFAULTS = { phonePerHour: 10, devicePerHour: 20, globalPerHour: 60, servicePerHour: 30, servicePerDay: 100, serviceTotalPerHour: 40 };
 
 function adminApp(options = {}) {
   return makeTestApp({ resolveAdmin: (r) => r.headers["x-admin"] === "yes", sessionSecret: SESSION_SECRET, ...options });

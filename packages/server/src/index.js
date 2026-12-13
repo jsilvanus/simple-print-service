@@ -32,6 +32,17 @@ const secureCookies = publicUrl !== null && new URL(publicUrl).protocol === "htt
 // SIPSI_TRUST_PROXY=1 so that the client address comes from X-Forwarded-For, not the proxy.
 const rateLimitPerMinute = Number(process.env.SIPSI_RATE_LIMIT_PER_MINUTE ?? 60);
 const trustProxy = process.env.SIPSI_TRUST_PROXY === "1";
+// Service callers (Tunnus client_credentials tokens, docs/SERVICES.md). Unset: service tokens are refused.
+// The audience must be the SiPSi resource URI the Tunnus service clients are allowed to use.
+const serviceResource = process.env.SIPSI_SERVICE_RESOURCE || null;
+// Hard kill switch for service printing: "off" answers 503 to every service caller. Anything but on/off is an error.
+const servicePrintingText = process.env.SIPSI_SERVICE_PRINTING ?? "on";
+if (servicePrintingText !== "on" && servicePrintingText !== "off") {
+  throw new Error("SIPSI_SERVICE_PRINTING must be on or off");
+}
+const servicePrinting = servicePrintingText;
+// Audit rows (who printed, refusals, rejected tokens) are kept this many days, then purged hourly.
+const auditRetentionDays = wholeEnv("SIPSI_AUDIT_RETENTION_DAYS", 90);
 if (!sessionSecret) {
   console.warn("[sipsi] SIPSI_SESSION_SECRET is not set: phone sessions are off and phones cannot print.");
 }
@@ -56,6 +67,9 @@ const storage = new LocalStorage(join(dataDir, "media"));
 
 // Admin sign-in (Tunnus). Without the settings, every admin route answers 403.
 const admin = adminFromEnv(process.env, { log: (message) => console.warn(`[sipsi] ${message}`) });
+if (serviceResource && !process.env.SIPSI_TUNNUS_ISSUER) {
+  console.warn("[sipsi] SIPSI_SERVICE_RESOURCE is set but SIPSI_TUNNUS_ISSUER is not: service tokens are refused.");
+}
 const bearerAuth = process.env.SIPSI_TUNNUS_ISSUER
   ? createBearerAuth({
       issuer: process.env.SIPSI_TUNNUS_ISSUER,
@@ -97,6 +111,10 @@ const app = await buildApp({
   resolveAdmin: admin?.resolveAdmin,
   adminAuth: admin?.adminAuth ?? null,
   verifyBearer: bearerAuth?.verifyRequest ?? null,
+  bearer: serviceResource ? bearerAuth : null,
+  serviceResource,
+  servicePrinting,
+  auditRetentionDays,
   generatorSources,
   generatorLog: (message) => console.warn(`[sipsi] ${message}`),
 });
@@ -109,7 +127,14 @@ if (generatorsRunning) console.log(`[sipsi] generators run every ${generatorInte
 const purgeUploads = () =>
   app.sipsi.uploads.purge().catch((error) => console.warn(`[sipsi] voucher upload purge failed: ${error.message}`));
 void purgeUploads();
-const purgeTimer = setInterval(purgeUploads, 60 * 60 * 1000);
+// Audit rows past their retention and idempotency keys past 24 hours. Same schedule as the uploads.
+const purgeRecords = () =>
+  app.sipsi.purgeRecords().catch((error) => console.warn(`[sipsi] audit purge failed: ${error.message}`));
+void purgeRecords();
+const purgeTimer = setInterval(() => {
+  void purgeUploads();
+  void purgeRecords();
+}, 60 * 60 * 1000);
 purgeTimer.unref?.();
 
 let discovery = null;

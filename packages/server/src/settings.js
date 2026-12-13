@@ -13,11 +13,17 @@ export const LIMIT_DEFAULTS = Object.freeze({
   phonePerHour: 10,
   devicePerHour: 20,
   globalPerHour: 60,
+  servicePerHour: 30,
+  servicePerDay: 100,
+  serviceTotalPerHour: 40,
 });
 const LIMIT_SETTING = Object.freeze({
   phonePerHour: "phone_per_hour",
   devicePerHour: "device_per_hour",
   globalPerHour: "global_per_hour",
+  servicePerHour: "service_per_hour",
+  servicePerDay: "service_per_day",
+  serviceTotalPerHour: "service_total_per_hour",
 });
 /** 0 switches that kind of printing off; the largest value keeps a typo from meaning "no limit". */
 export const LIMIT_MAX = 10000;
@@ -47,7 +53,8 @@ export function createSettingsStore({ db }) {
    */
   async function getLimits(q = db.query) {
     const keys = Object.values(LIMIT_SETTING);
-    const { rows } = await q("SELECT key, value FROM settings WHERE key IN ($1, $2, $3)", keys);
+    const placeholders = keys.map((_, i) => `$${i + 1}`).join(", ");
+    const { rows } = await q(`SELECT key, value FROM settings WHERE key IN (${placeholders})`, keys);
     const stored = new Map(rows.map((row) => [row.key, row.value]));
     const limits = {};
     for (const [name, key] of Object.entries(LIMIT_SETTING)) {

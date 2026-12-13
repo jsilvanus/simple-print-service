@@ -4,7 +4,7 @@ import { HttpError } from "../errors.js";
  * Admin routes for the sticker URL and the hourly limits. Every route asks `resolveAdmin` first.
  *   GET  /api/v1/admin/sticker         the token and the full sticker URL
  *   POST /api/v1/admin/sticker/rotate  a new token; the old URL answers 404 from now on
- *   GET  /api/v1/admin/limits          phonePerHour, devicePerHour, globalPerHour
+ *   GET  /api/v1/admin/limits          phonePerHour, devicePerHour, globalPerHour, servicePerHour, servicePerDay, serviceTotalPerHour
  *   PUT  /api/v1/admin/limits          change one or more of them (whole numbers 0 to 10000)
  * @param {import("fastify").FastifyInstance} app
  * @param {{
