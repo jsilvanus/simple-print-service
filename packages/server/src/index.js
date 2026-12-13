@@ -54,6 +54,18 @@ const bearerAuth = process.env.SIPSI_TUNNUS_ISSUER
 // Fails at start-up when WORK_BACKEND=local and poppler is missing, or WORK_BACKEND=fleet is misconfigured.
 const pdfRenderer = await createPdfRendererFromEnv(process.env);
 
+// Generators (docs/GENERATORS.md). The church-year source is an env setting; the event list has its URL in its
+// generator config. Interval in minutes for the scheduler; 0 turns it off.
+const generatorIntervalText = process.env.SIPSI_GENERATORS_INTERVAL_MIN ?? "60";
+const generatorIntervalMin = Number(generatorIntervalText);
+if (!/^\d+$/.test(generatorIntervalText) || !Number.isSafeInteger(generatorIntervalMin)) {
+  throw new Error("SIPSI_GENERATORS_INTERVAL_MIN must be a whole number of minutes (0 turns the generators off)");
+}
+const generatorSources = {
+  annoUrl: process.env.SIPSI_ANNO_URL || null,
+  annoToken: process.env.SIPSI_ANNO_TOKEN || "",
+};
+
 const app = await buildApp({
   db,
   storage,
@@ -70,9 +82,13 @@ const app = await buildApp({
   resolveAdmin: admin?.resolveAdmin,
   adminAuth: admin?.adminAuth ?? null,
   verifyBearer: bearerAuth?.verifyRequest ?? null,
+  generatorSources,
+  generatorLog: (message) => console.warn(`[sipsi] ${message}`),
 });
 
 await app.listen({ port, host });
+const generatorsRunning = app.sipsi.generators.start(generatorIntervalMin);
+if (generatorsRunning) console.log(`[sipsi] generators run every ${generatorIntervalMin} min`);
 
 let discovery = null;
 if (
@@ -95,6 +111,7 @@ if (
 
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
+    app.sipsi.generators.stop();
     void Promise.resolve(discovery?.stop())
       .then(() => db.close())
       .catch((error) => console.error(`[sipsi] shutdown: ${error.message}`))

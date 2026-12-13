@@ -132,6 +132,14 @@ const PAGE = `<!doctype html>
     </div>
   </section>
 
+  <section aria-labelledby="generators-heading">
+    <h2 id="generators-heading">Generaattorit</h2>
+    <p class="muted">Generaattorit tekevät esitteitä ulkoisesta lähteestä: kirkkovuoden päivän tiedot ja tulevat tapahtumat. Tekstit näkyvät esitteinä, ja uusi ajo korvaa PDF:n samassa paikassa. Käytössä olevat generaattorit ajetaan automaattisesti.</p>
+    <div id="generators"></div>
+    <div id="generators-status" class="status" role="status" aria-live="polite"></div>
+    <div id="generators-error" class="status warn" role="status" aria-live="polite"></div>
+  </section>
+
   <section aria-labelledby="jobs-heading">
     <h2 id="jobs-heading">Tulostusloki</h2>
     <p class="muted">Kaikki tulostustyöt, uusin ensin. Aika on UTC. Jonossa olevan työn voi perua.</p>
@@ -885,6 +893,109 @@ const PAGE = `<!doctype html>
     }
   });
 
+  const GAPI = "/api/v1/admin/generators";
+  function sayGenerators(text) { $("generators-status").textContent = text; }
+  function sayGeneratorError(text) { $("generators-error").textContent = text; }
+
+  function fmtRun(stamp) { return stamp ? stamp.replace("T", " ").slice(0, 16) + " (UTC)" : "ei vielä"; }
+
+  function generatorCard(gen) {
+    const box = document.createElement("section");
+    box.className = "field";
+    box.setAttribute("aria-labelledby", "gen-" + gen.id + "-heading");
+    const heading = document.createElement("h3");
+    heading.id = "gen-" + gen.id + "-heading";
+    heading.style.fontSize = "1rem";
+    heading.textContent = gen.label;
+    box.appendChild(heading);
+    box.appendChild(para("Tila: " + (gen.enabled ? "käytössä, ajetaan automaattisesti" : "pois käytöstä")));
+    box.appendChild(para("Lähde: " + (gen.sourceConfigured ? "määritetty" : "ei vielä määritetty")));
+    box.appendChild(para("Viimeksi ajettu: " + fmtRun(gen.lastRunAt)));
+    box.appendChild(para("Esite: " + (gen.leafletId ? "luotu, päivittyy samaan paikkaan" : "ei vielä")));
+    if (gen.lastError) box.appendChild(para("Viimeisin virhe: " + gen.lastError, "warn"));
+
+    const toggleRow = document.createElement("div");
+    toggleRow.className = "field";
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.id = "gen-enabled-" + gen.id;
+    toggle.checked = gen.enabled;
+    const toggleLabel = document.createElement("label");
+    toggleLabel.htmlFor = toggle.id;
+    toggleLabel.textContent = " Käytössä";
+    toggle.addEventListener("change", async () => {
+      try {
+        const updated = await call(GAPI + "/" + encodeURIComponent(gen.id), { method: "PUT", body: JSON.stringify({ enabled: toggle.checked }) });
+        sayGenerators((updated.enabled ? "Generaattori käytössä: " : "Generaattori pois käytöstä: ") + gen.label);
+        await loadGenerators();
+      } catch (error) {
+        toggle.checked = !toggle.checked;
+        sayGenerators("Tallennus epäonnistui: " + error.message);
+      }
+    });
+    toggleRow.appendChild(toggle);
+    toggleRow.appendChild(toggleLabel);
+    box.appendChild(toggleRow);
+
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.appendChild(button("Aja nyt", "Aja nyt: " + gen.label, async () => {
+      try {
+        const updated = await call(GAPI + "/" + encodeURIComponent(gen.id) + "/run", { method: "POST" });
+        sayGenerators(updated.lastError ? "Ajo epäonnistui: " + updated.lastError : "Esite päivitetty: " + gen.label);
+        await loadGenerators();
+      } catch (error) {
+        sayGenerators("Ajo epäonnistui: " + error.message);
+      }
+    }, ""));
+    box.appendChild(actions);
+
+    const configLabel = document.createElement("label");
+    configLabel.htmlFor = "gen-config-" + gen.id;
+    configLabel.textContent = "Asetukset (JSON)";
+    const configText = document.createElement("textarea");
+    configText.id = "gen-config-" + gen.id;
+    configText.rows = 12;
+    configText.spellcheck = false;
+    configText.value = JSON.stringify(gen.config, null, 2);
+    box.appendChild(configLabel);
+    box.appendChild(document.createElement("br"));
+    box.appendChild(configText);
+    const saveConfig = button("Tallenna asetukset", "Tallenna asetukset: " + gen.label, async () => {
+      let parsed;
+      try {
+        parsed = JSON.parse(configText.value);
+      } catch (error) {
+        configText.setAttribute("aria-invalid", "true");
+        sayGeneratorError("Asetukset eivät ole kelvollista JSONia: " + error.message);
+        return;
+      }
+      try {
+        await call(GAPI + "/" + encodeURIComponent(gen.id), { method: "PUT", body: JSON.stringify({ config: parsed }) });
+        configText.removeAttribute("aria-invalid");
+        sayGeneratorError("");
+        sayGenerators("Asetukset tallennettu: " + gen.label);
+        await loadGenerators();
+      } catch (error) {
+        configText.setAttribute("aria-invalid", "true");
+        sayGeneratorError("Asetukset eivät kelpaa: " + error.message);
+      }
+    }, "secondary");
+    box.appendChild(saveConfig);
+    return box;
+  }
+
+  async function loadGenerators() {
+    try {
+      const { items } = await call(GAPI);
+      const box = $("generators");
+      box.textContent = "";
+      items.forEach((gen) => box.appendChild(generatorCard(gen)));
+    } catch (error) {
+      sayGenerators("Generaattorien haku epäonnistui: " + error.message);
+    }
+  }
+
   load();
   loadSticker();
   loadLimits();
@@ -892,6 +1003,7 @@ const PAGE = `<!doctype html>
   loadJobs(false);
   loadSupplies();
   loadVouchers();
+  loadGenerators();
 })();
 </script>
 </body>
