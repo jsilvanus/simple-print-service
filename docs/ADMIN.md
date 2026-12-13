@@ -31,3 +31,24 @@ Failures are logged with the reason and answered with a plain 403; the response 
 
 Built and tested against a fake issuer only (`packages/server/test/admin-auth.test.js`). Not yet
 checked against the real Tunnus issuer or client registration.
+
+## Leaflets
+
+The `/admin` page has an "Esitteet" section for the leaflet library. It lists every leaflet,
+including inactive ones, with its thumbnail, state and page count. From there an admin can:
+
+- create a leaflet (title, description, printing mode); it is added last in the display order;
+- upload or replace its PDF (one row, one file, same size limit as the API);
+- switch it on or off, or delete it (a leaflet that print jobs refer to cannot be deleted, 409);
+- move it up or down. The page saves the whole order at once.
+
+The same operations are on `/api/v1/admin/leaflets` (list, create), `/api/v1/admin/leaflets/{id}`
+(patch, delete), `/api/v1/admin/leaflets/{id}/pdf` (PUT, multipart field `file`) and
+`/api/v1/admin/leaflets/order` (PUT, body `{ "ids": [...] }`). Like the device routes, they answer
+403 without an admin session.
+
+Display order: each leaflet has a `position`. The public list (`/api/v1/leaflets`) and the admin
+list are sorted by position, then by creation time. The order endpoint gives the listed ids
+positions 1 to n, in that order. Leaflets not listed follow in their current order. An unknown
+or repeated id is refused with 400 and nothing changes. Leaflets created before this feature
+have position 0 and keep their creation order.

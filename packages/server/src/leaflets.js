@@ -119,6 +119,7 @@ export function toLeafletDto(row, nowMs = Date.now()) {
     isActive: isLeafletActive(row, nowMs),
     designId: row.canva_design_id ?? null,
     tags: parseTags(row.tags),
+    position: row.position ?? 0,
     thumbnailUrl: row.thumbnail_key ? `/api/v1/leaflets/${row.id}/thumbnail` : null,
     pdfUrl: row.storage_key ? `/api/v1/leaflets/${row.id}/pdf` : null,
     createdAt: row.created_at,
@@ -149,11 +150,13 @@ function checkText(value, { field, max, required }) {
  * @param {{ db: import("node:sqlite").DatabaseSync, storage: import("./storage.js").LocalStorage }} deps
  */
 export function createLeafletStore({ db, storage, pdfRenderer = createPdfRenderer() }) {
-  const selectAll = db.prepare("SELECT * FROM leaflets ORDER BY created_at, id");
+  const selectAll = db.prepare("SELECT * FROM leaflets ORDER BY position, created_at, id");
   const selectOne = db.prepare("SELECT * FROM leaflets WHERE id = ?");
+  const selectNextPosition = db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS next FROM leaflets");
   const insert = db.prepare(
-    "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, is_active, canva_design_id, tags, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO leaflets (id, title, description, sides, enable_on, disable_on, is_active, canva_design_id, tags, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
+  const updatePosition = db.prepare("UPDATE leaflets SET position = ? WHERE id = ?");
   const updateMeta = db.prepare(
     "UPDATE leaflets SET title = ?, description = ?, sides = ?, enable_on = ?, disable_on = ?, is_active = ?, canva_design_id = ?, tags = ?, updated_at = ? WHERE id = ?",
   );
@@ -244,8 +247,39 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
       }
       const id = randomUUID();
       const stamp = now();
-      insert.run(id, title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), stamp, stamp);
+      const position = selectNextPosition.get().next;
+      insert.run(id, title, description, sides, enableOn, disableOn, isActive ? 1 : 0, designId, JSON.stringify(tags), position, stamp, stamp);
       return toLeafletDto(requireRow(id));
+    },
+
+    /**
+     * Sets the display order: the given ids get positions 1..n in that order.
+     * Leaflets not listed follow, keeping their current relative order.
+     * @param {unknown} ids
+     * @returns {ReturnType<typeof toLeafletDto>[]} the full admin list in the new order
+     */
+    reorder(ids) {
+      if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
+        throw new HttpError(400, "ids must be an array of leaflet ids");
+      }
+      const seen = new Set();
+      for (const id of ids) {
+        if (seen.has(id)) throw new HttpError(400, "ids must not repeat");
+        if (!selectOne.get(id)) throw new HttpError(400, "ids must contain only known leaflet ids");
+        seen.add(id);
+      }
+      const listed = new Set(ids);
+      const rest = selectAll.all().filter((r) => !listed.has(r.id)).map((r) => r.id);
+      const order = [...ids, ...rest];
+      db.exec("BEGIN");
+      try {
+        order.forEach((id, index) => updatePosition.run(index + 1, id));
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return selectAll.all().map((r) => toLeafletDto(r));
     },
 
     /** @param {string} id @param {unknown} body */

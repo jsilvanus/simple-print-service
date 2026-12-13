@@ -16,4 +16,26 @@ test("the page's data calls are still refused without an admin session", async (
   const { app } = await makeTestApp({ resolveAdmin: () => false });
   const res = await app.inject({ method: "GET", url: "/api/v1/admin/devices" });
   assert.equal(res.statusCode, 403);
+  const leaflets = await app.inject({ method: "GET", url: "/api/v1/admin/leaflets" });
+  assert.equal(leaflets.statusCode, 403);
+});
+
+test("the admin page has an Esitteet section with accessible controls", async () => {
+  const { app } = await makeTestApp({ resolveAdmin: () => false });
+  const res = await app.inject({ method: "GET", url: "/admin" });
+  const html = res.body;
+  assert.match(html, /<h2 id="leaflets-heading">Esitteet<\/h2>/);
+  assert.match(html, /<label for="lf-title">Nimi<\/label>/);
+  assert.match(html, /<label for="lf-description">Kuvaus<\/label>/);
+  assert.match(html, /<label for="lf-sides">Tulostustapa<\/label>/);
+  assert.match(html, /<div id="leaflet-status" class="status" role="status" aria-live="polite"><\/div>/);
+  assert.match(html, /<tbody id="leaflets"><\/tbody>/);
+  assert.match(html, /<th scope="col">Sivuja<\/th>/);
+  assert.match(html, /aria-label/);
+  // The script calls the admin leaflet API, including the order endpoint and the PDF upload.
+  assert.match(html, /const LAPI = "\/api\/v1\/admin\/leaflets";/);
+  assert.match(html, /\/order", \{ method: "PUT"/);
+  assert.match(html, /\/pdf", \{ method: "PUT", body: form \}/);
+  assert.match(html, /thumbnailUrl/);
+  assert.ok(!/innerHTML/.test(html), "leaflet names are written with textContent only");
 });

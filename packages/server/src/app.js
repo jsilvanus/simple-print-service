@@ -12,6 +12,7 @@ import { registerSignedRoutes } from "./routes/signed.js";
 import { createDeviceStore } from "./devices.js";
 import { createAgentHub } from "./agent-hub.js";
 import { registerAdminDeviceRoutes } from "./routes/admin-devices.js";
+import { registerAdminLeafletRoutes } from "./routes/admin-leaflets.js";
 import { registerAdminPage } from "./routes/admin-page.js";
 import { registerAdminAuthRoutes } from "./routes/admin-auth.js";
 
@@ -94,6 +95,7 @@ export async function buildApp({
 
   app.get("/api/v1/agent/socket", { websocket: true }, (socket) => hub.handle(socket));
   registerAdminDeviceRoutes(app, { devices, resolveAdmin });
+  registerAdminLeafletRoutes(app, { store, maxPdfBytes, resolveAdmin });
   if (adminAuth) registerAdminAuthRoutes(app, adminAuth);
   registerAdminPage(app);
   app.decorate("sipsi", { devices, jobs, hub });
