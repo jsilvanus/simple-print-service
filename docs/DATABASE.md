@@ -2,6 +2,8 @@
 
 SiPSi keeps its metadata (leaflets, print jobs, device tokens, print vouchers and their audit log)
 in PostgreSQL. PDFs and thumbnails are files in `SIPSI_DATA_DIR/media` and do not go in the database.
+The `settings` table (key and value, both text) holds the sticker token and the admin-adjustable hourly
+limits; see [PHONE.md](PHONE.md).
 
 ## Production: DATABASE_URL
 
@@ -80,7 +82,9 @@ in the repository.
 | `SIPSI_TUNNUS_CLIENT_ID` | admin sign-in | Tunnus client id. |
 | `SIPSI_TUNNUS_CLIENT_SECRET` | admin sign-in | Tunnus client secret. Secret. |
 | `SIPSI_ADMIN_GROUP` | admin sign-in | Tunnus group whose members are admins. |
-| `SIPSI_SESSION_SECRET` | admin sign-in | Signs the admin session cookie, at least 32 characters. Secret. |
+| `SIPSI_SESSION_SECRET` | admin sign-in, phone printing | Signs the admin and phone session cookies, at least 32 characters. Without it phones cannot print. Secret. |
+| `SIPSI_RATE_LIMIT_PER_MINUTE` | no | Per-IP limit on the sticker page and job creation, default 60. |
+| `SIPSI_TRUST_PROXY` | behind a proxy | `1` takes the client address from `X-Forwarded-For`. |
 | `SIPSI_LINK_SECRET` | print jobs | Signs the PDF links the agents and fleet workers fetch. Without it no job can be sent. Secret. |
 | `SIPSI_VOUCHER_SECRET` | vouchers | Signs voucher tokens. Without it the redeem route answers 404. Secret. |
 | `SIPSI_MAX_PDF_BYTES` | no | Largest PDF accepted, default 20 MB. |

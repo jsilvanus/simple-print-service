@@ -19,6 +19,18 @@ const maxPdfBytes = Number(process.env.SIPSI_MAX_PDF_BYTES ?? DEFAULT_MAX_PDF_BY
 const linkSecret = process.env.SIPSI_LINK_SECRET || null;
 // Print vouchers are off without this (the redeem route answers 404).
 const voucherSecret = process.env.SIPSI_VOUCHER_SECRET || null;
+// Signs the phone session cookie (and the admin session). Without it phones cannot print.
+const sessionSecret = process.env.SIPSI_SESSION_SECRET || null;
+// Public base URL: the sticker URL is <SIPSI_PUBLIC_URL>/p/<token>. https makes the phone cookie Secure.
+const publicUrl = process.env.SIPSI_PUBLIC_URL || null;
+const secureCookies = publicUrl !== null && new URL(publicUrl).protocol === "https:";
+// Per-IP limit on the sticker page and job creation, per minute. Behind the reverse proxy set
+// SIPSI_TRUST_PROXY=1 so that the client address comes from X-Forwarded-For, not the proxy.
+const rateLimitPerMinute = Number(process.env.SIPSI_RATE_LIMIT_PER_MINUTE ?? 60);
+const trustProxy = process.env.SIPSI_TRUST_PROXY === "1";
+if (!sessionSecret) {
+  console.warn("[sipsi] SIPSI_SESSION_SECRET is not set: phone sessions are off and phones cannot print.");
+}
 
 mkdirSync(dataDir, { recursive: true });
 if (!databaseUrl) {
@@ -49,6 +61,11 @@ const app = await buildApp({
   maxPdfBytes,
   linkSecret,
   voucherSecret,
+  sessionSecret,
+  publicUrl,
+  secureCookies,
+  rateLimitPerMinute: Number.isInteger(rateLimitPerMinute) && rateLimitPerMinute > 0 ? rateLimitPerMinute : 60,
+  trustProxy,
   logger: true,
   resolveAdmin: admin?.resolveAdmin,
   adminAuth: admin?.adminAuth ?? null,

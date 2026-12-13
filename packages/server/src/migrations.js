@@ -80,4 +80,14 @@ export const MIGRATIONS = Object.freeze([
       `CREATE INDEX voucher_audit_voucher_at ON voucher_audit (voucher_id, "at")`,
     ],
   },
+  {
+    version: 2,
+    name: "settings (sticker token, admin-adjustable limits)",
+    statements: [
+      `CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )`,
+    ],
+  },
 ]);
