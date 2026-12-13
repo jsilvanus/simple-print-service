@@ -3,6 +3,10 @@ import { HttpError } from "./errors.js";
 
 const MAX_COPIES = 10;
 const STATUSES = ["QUEUED", "PRINTING", "DONE", "FAILED", "CANCELLED"];
+const ADMIN_PAGE_DEFAULT = 50;
+const ADMIN_PAGE_MAX = 200;
+// Stored timestamps: ISO without the trailing Z, milliseconds optional.
+const STORED_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z?$/;
 
 /** @returns {string} ISO timestamp without a trailing Z. */
 function now() {
@@ -25,11 +29,20 @@ export function toJobDto(row) {
 }
 
 /**
+ * Admin view of a job: the public DTO plus the leaflet title and the scope (who prints).
+ * Only the admin list and cancel answer with this shape.
+ * @param {object} row a print_jobs row joined with leaflets.title as leaflet_title
+ */
+export function toAdminJobDto(row) {
+  return { ...toJobDto(row), leafletTitle: row.leaflet_title ?? null, scope: row.scope };
+}
+
+/**
  * Print jobs. A job is created QUEUED; the agent (task 4) claims it and reports the result.
  * Quota is checked when the job is created, and the sheets are counted from then on.
  * @param {{ db: import("node:sqlite").DatabaseSync, quota: ReturnType<import("./quota.js").createQuota>, leaflets: { has: (id: string) => boolean } }} deps
  */
-export function createJobStore({ db, quota, leaflets, onCreated = () => {} }) {
+export function createJobStore({ db, quota, leaflets, onCreated = () => {}, isDispatched = () => false }) {
   const insert = db.prepare(
     "INSERT INTO print_jobs (id, leaflet_id, scope, copies, color, sheets, status, error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', NULL, ?, ?)",
   );
@@ -39,6 +52,12 @@ export function createJobStore({ db, quota, leaflets, onCreated = () => {} }) {
     "SELECT print_jobs.id, print_jobs.leaflet_id, print_jobs.copies, print_jobs.color, leaflets.sides FROM print_jobs JOIN leaflets ON leaflets.id = print_jobs.leaflet_id WHERE print_jobs.status = 'QUEUED' ORDER BY print_jobs.created_at, print_jobs.id LIMIT 50",
   );
   const setStatus = db.prepare("UPDATE print_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?");
+  const selectAdminOne = db.prepare(
+    "SELECT print_jobs.*, leaflets.title AS leaflet_title FROM print_jobs JOIN leaflets ON leaflets.id = print_jobs.leaflet_id WHERE print_jobs.id = ?",
+  );
+  const cancelQueued = db.prepare(
+    "UPDATE print_jobs SET status = 'CANCELLED', error = NULL, updated_at = ? WHERE id = ? AND status = 'QUEUED'",
+  );
 
   return {
     /**
@@ -108,6 +127,65 @@ export function createJobStore({ db, quota, leaflets, onCreated = () => {} }) {
     /** @param {string} scope */
     listForScope(scope) {
       return selectForScope.all(scope).map(toJobDto);
+    },
+
+    /**
+     * Admin list, newest first. Filters are optional; `before` is the created_at of the last
+     * item of the previous page (nextBefore). Ties on created_at at a page edge are not repeated,
+     * but two jobs in the same millisecond are unlikely in practice.
+     * @param {{ status?: string, leafletId?: string, scope?: string, limit?: number, before?: string }} [filter]
+     * @returns {{ items: ReturnType<typeof toAdminJobDto>[], nextBefore: string | null }}
+     */
+    listAll(filter = {}) {
+      const { status, leafletId, scope, before } = filter;
+      const where = [];
+      const params = [];
+      if (status !== undefined) {
+        if (!STATUSES.includes(status)) throw new HttpError(400, `status must be one of ${STATUSES.join(", ")}`);
+        where.push("print_jobs.status = ?");
+        params.push(status);
+      }
+      if (leafletId !== undefined) {
+        if (typeof leafletId !== "string" || !leafletId) throw new HttpError(400, "leafletId must be a non-empty string");
+        where.push("print_jobs.leaflet_id = ?");
+        params.push(leafletId);
+      }
+      if (scope !== undefined) {
+        if (typeof scope !== "string" || !scope) throw new HttpError(400, "scope must be a non-empty string");
+        where.push("print_jobs.scope = ?");
+        params.push(scope);
+      }
+      const pageSize = filter.limit ?? ADMIN_PAGE_DEFAULT;
+      if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > ADMIN_PAGE_MAX) {
+        throw new HttpError(400, `limit must be a whole number from 1 to ${ADMIN_PAGE_MAX}`);
+      }
+      if (before !== undefined) {
+        const ms = typeof before === "string" && STORED_STAMP.test(before) ? Date.parse(before.endsWith("Z") ? before : `${before}Z`) : NaN;
+        if (!Number.isFinite(ms)) throw new HttpError(400, "before must be an ISO timestamp, such as the nextBefore of the previous page");
+        where.push("print_jobs.created_at < ?");
+        params.push(new Date(ms).toISOString().replace("Z", ""));
+      }
+      const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      const rows = db
+        .prepare(
+          `SELECT print_jobs.*, leaflets.title AS leaflet_title FROM print_jobs JOIN leaflets ON leaflets.id = print_jobs.leaflet_id ${clause} ORDER BY print_jobs.created_at DESC, print_jobs.id DESC LIMIT ?`,
+        )
+        .all(...params, pageSize + 1);
+      const hasMore = rows.length > pageSize;
+      const items = rows.slice(0, pageSize).map(toAdminJobDto);
+      return { items, nextBefore: hasMore ? items[items.length - 1].createdAt : null };
+    },
+
+    /**
+     * Cancels a job that is still QUEUED and has not been handed to a printer.
+     * @param {string} id
+     */
+    cancel(id) {
+      if (!selectOne.get(id)) throw new HttpError(404, "job not found");
+      if (isDispatched(id)) throw new HttpError(409, "job has already been sent to a printer");
+      const changed = cancelQueued.run(now(), id).changes;
+      if (changed === 0) throw new HttpError(409, "only queued jobs can be cancelled");
+      return toAdminJobDto(selectAdminOne.get(id));
     },
 
     /**
