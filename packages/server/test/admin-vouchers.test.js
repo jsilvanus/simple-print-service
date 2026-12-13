@@ -11,7 +11,7 @@ async function testApp() {
 
 test("admin voucher routes refuse callers who are not admin", async () => {
   const { app } = await testApp();
-  const voucher = app.sipsi.vouchers.issue({ sheets: 5 });
+  const voucher = await app.sipsi.vouchers.issue({ sheets: 5 });
   for (const [method, url, payload] of [
     ["GET", "/api/v1/admin/vouchers"],
     ["POST", "/api/v1/admin/vouchers", { sheets: 5 }],
@@ -23,8 +23,8 @@ test("admin voucher routes refuse callers who are not admin", async () => {
     assert.equal(res.statusCode, 403, `${method} ${url}`);
     assert.equal(res.json().error, "admin sign-in required");
   }
-  assert.equal(app.sipsi.vouchers.find(voucher.id).state, "active", "nothing was revoked");
-  assert.equal(app.sipsi.vouchers.list().length, 1, "nothing was issued");
+  assert.equal((await app.sipsi.vouchers.find(voucher.id)).state, "active", "nothing was revoked");
+  assert.equal((await app.sipsi.vouchers.list()).length, 1, "nothing was issued");
 });
 
 test("an admin issues a voucher: the code and PIN come back once, the list has no PIN", async () => {

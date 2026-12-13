@@ -22,19 +22,19 @@ export function registerAdminLeafletRoutes(app, { store, maxPdfBytes, resolveAdm
 
   app.get("/api/v1/admin/leaflets", async (request) => {
     requireAdmin(request);
-    return { items: store.list({ includeInactive: true }) };
+    return { items: await store.list({ includeInactive: true }) };
   });
 
   app.post("/api/v1/admin/leaflets", async (request, reply) => {
     requireAdmin(request);
-    return reply.code(201).send(store.create(request.body));
+    return reply.code(201).send(await store.create(request.body));
   });
 
   // Declared before /:id so that "order" is never read as an id (no PUT /:id exists anyway).
   app.put("/api/v1/admin/leaflets/order", async (request) => {
     requireAdmin(request);
     const body = request.body ?? {};
-    return { items: store.reorder(body.ids) };
+    return { items: await store.reorder(body.ids) };
   });
 
   app.patch("/api/v1/admin/leaflets/:id", async (request) => {
@@ -49,7 +49,7 @@ export function registerAdminLeafletRoutes(app, { store, maxPdfBytes, resolveAdm
     } catch (error) {
       // print_jobs.leaflet_id is ON DELETE RESTRICT: a leaflet that has jobs cannot go.
       if (error instanceof HttpError) throw error;
-      if (/FOREIGN KEY/i.test(error.message)) {
+      if (error.code === "23503" || /foreign key/i.test(error.message)) {
         throw new HttpError(409, "leaflet has print jobs and cannot be deleted");
       }
       throw error;

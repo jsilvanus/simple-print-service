@@ -63,8 +63,7 @@ export function registerAdminJobRoutes(app, { jobs, devices, resolveAdmin, isCon
 
   app.get("/api/v1/admin/supplies", async (request) => {
     requireAdmin(request);
-    const items = devices
-      .list()
+    const items = (await devices.list())
       .filter((device) => !device.revokedAt)
       .map((device) => supplyEntry(device, { online: isConnected(device.id) }));
     return { items };

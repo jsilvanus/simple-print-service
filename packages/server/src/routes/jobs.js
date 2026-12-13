@@ -16,11 +16,11 @@ export function registerJobRoutes(app, { jobs, resolveScope }) {
 
   app.post("/api/v1/jobs", async (request, reply) => {
     // A valid X-Voucher-Token (see routes/vouchers.js) pays from the voucher instead of the scope quota.
-    const job = jobs.create(scopeOf(request), request.body, { voucherId: request.voucher?.id ?? null });
+    const job = await jobs.create(scopeOf(request), request.body, { voucherId: request.voucher?.id ?? null });
     return reply.code(201).send(job);
   });
 
-  app.get("/api/v1/jobs", async (request) => ({ items: jobs.listForScope(scopeOf(request)) }));
+  app.get("/api/v1/jobs", async (request) => ({ items: await jobs.listForScope(scopeOf(request)) }));
 
   app.get("/api/v1/jobs/:id", async (request) => jobs.getForScope(request.params.id, scopeOf(request)));
 }

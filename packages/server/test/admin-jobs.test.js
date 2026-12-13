@@ -35,8 +35,8 @@ async function queue(app, scope, leafletId, copies = 1) {
 }
 
 /** Sets created_at of a job so that paging order is deterministic. */
-function setCreatedAt(db, id, stamp) {
-  db.prepare("UPDATE print_jobs SET created_at = ? WHERE id = ?").run(stamp, id);
+async function setCreatedAt(db, id, stamp) {
+  await db.query("UPDATE print_jobs SET created_at = $1 WHERE id = $2", [stamp, id]);
 }
 
 /** A fake agent socket: records what the server sends it and can send messages back. */
@@ -61,7 +61,7 @@ test("admin job and supplies routes refuse callers who are not admin", async () 
     assert.equal(res.statusCode, 403, url);
     assert.equal(res.json().error, "admin sign-in required");
   }
-  assert.equal(app.sipsi.jobs.getForScope(job.id, "phone:a").status, "QUEUED");
+  assert.equal((await app.sipsi.jobs.getForScope(job.id, "phone:a")).status, "QUEUED");
 });
 
 test("the job log lists every scope, newest first, with the leaflet title and scope", async () => {
@@ -70,8 +70,8 @@ test("the job log lists every scope, newest first, with the leaflet title and sc
   const info = await leafletWithPdf(app, "Infolehti");
   const a = await queue(app, "phone:a", kutsu);
   const b = await queue(app, "device:kiosk", info);
-  setCreatedAt(db, a.id, "2026-01-01T10:00:00.000");
-  setCreatedAt(db, b.id, "2026-01-01T11:00:00.000");
+  await setCreatedAt(db, a.id, "2026-01-01T10:00:00.000");
+  await setCreatedAt(db, b.id, "2026-01-01T11:00:00.000");
 
   const res = await app.inject({ method: "GET", url: "/api/v1/admin/jobs", headers: ADMIN });
   assert.equal(res.statusCode, 200);
@@ -90,10 +90,10 @@ test("the job log filters by status, leaflet and scope, and refuses a bad status
   const a = await queue(app, "phone:a", kutsu);
   const b = await queue(app, "phone:a", info);
   const c = await queue(app, "device:kiosk", kutsu);
-  app.sipsi.jobs.setStatus(b.id, "DONE");
-  setCreatedAt(db, a.id, "2026-01-01T10:00:00.000");
-  setCreatedAt(db, b.id, "2026-01-01T10:01:00.000");
-  setCreatedAt(db, c.id, "2026-01-01T10:02:00.000");
+  await app.sipsi.jobs.setStatus(b.id, "DONE");
+  await setCreatedAt(db, a.id, "2026-01-01T10:00:00.000");
+  await setCreatedAt(db, b.id, "2026-01-01T10:01:00.000");
+  await setCreatedAt(db, c.id, "2026-01-01T10:02:00.000");
 
   const ids = async (query) => {
     const res = await app.inject({ method: "GET", url: `/api/v1/admin/jobs${query}`, headers: ADMIN });
@@ -117,7 +117,7 @@ test("the job log pages with nextBefore, newest first, and rejects bad limits an
   const jobs = [];
   for (let minute = 0; minute < 5; minute += 1) {
     const job = await queue(app, "device:kiosk", leafletId);
-    setCreatedAt(db, job.id, `2026-01-01T10:0${minute}:00.000`);
+    await setCreatedAt(db, job.id, `2026-01-01T10:0${minute}:00.000`);
     jobs.push(job.id);
   }
   // jobs[4] is the newest
@@ -155,7 +155,7 @@ test("an admin can cancel a queued job; the job is no longer offered to a printe
   assert.equal(res.statusCode, 200);
   assert.equal(res.json().status, "CANCELLED");
   assert.equal(res.json().leafletTitle, "Kutsu");
-  assert.equal(app.sipsi.jobs.nextQueued(new Set()).length, 0);
+  assert.equal((await app.sipsi.jobs.nextQueued(new Set())).length, 0);
 
   const again = await app.inject({ method: "POST", url: `/api/v1/admin/jobs/${job.id}/cancel`, headers: ADMIN });
   assert.equal(again.statusCode, 409);
@@ -167,11 +167,11 @@ test("only QUEUED jobs can be cancelled: printing, done and failed jobs get 409,
   const states = ["PRINTING", "DONE", "FAILED"];
   for (const status of states) {
     const job = await queue(app, "device:kiosk", leafletId);
-    app.sipsi.jobs.setStatus(job.id, status);
+    await app.sipsi.jobs.setStatus(job.id, status);
     const res = await app.inject({ method: "POST", url: `/api/v1/admin/jobs/${job.id}/cancel`, headers: ADMIN });
     assert.equal(res.statusCode, 409, status);
     assert.equal(res.json().error, "only queued jobs can be cancelled");
-    assert.equal(app.sipsi.jobs.getForScope(job.id, "device:kiosk").status, status);
+    assert.equal((await app.sipsi.jobs.getForScope(job.id, "device:kiosk")).status, status);
   }
   const missing = await app.inject({
     method: "POST",
@@ -184,7 +184,7 @@ test("only QUEUED jobs can be cancelled: printing, done and failed jobs get 409,
 test("a job already sent to a printer cannot be cancelled until the agent reports on it", async () => {
   const { app } = await testApp();
   const leafletId = await leafletWithPdf(app, "Kutsu");
-  const created = app.sipsi.devices.create("kirkonpi");
+  const created = await app.sipsi.devices.create("kirkonpi");
   const socket = fakeSocket();
   app.sipsi.hub.handle(socket);
   socket.emit("message", JSON.stringify({ type: "hello", token: created.token }));
@@ -194,7 +194,7 @@ test("a job already sent to a printer cannot be cancelled until the agent report
 
   const refused = await app.inject({ method: "POST", url: `/api/v1/admin/jobs/${job.id}/cancel`, headers: ADMIN });
   assert.equal(refused.statusCode, 409);
-  assert.equal(app.sipsi.jobs.getForScope(job.id, "phone:a").status, "QUEUED");
+  assert.equal((await app.sipsi.jobs.getForScope(job.id, "phone:a")).status, "QUEUED");
 
   socket.emit("message", JSON.stringify({ type: "job.status", jobId: job.id, status: "printing" }));
   const printing = await app.inject({ method: "POST", url: `/api/v1/admin/jobs/${job.id}/cancel`, headers: ADMIN });
@@ -221,9 +221,9 @@ test("the public job DTO does not expose scope or the leaflet title", async () =
 
 test("supplies per device: printer state, markers, low markers by name, and online from the open socket", async () => {
   const { app } = await testApp();
-  const kirkko = app.sipsi.devices.create("kirkonpi");
-  const kerho = app.sipsi.devices.create("kerhohuone");
-  app.sipsi.devices.saveSupplies(kirkko.device.id, {
+  const kirkko = await app.sipsi.devices.create("kirkonpi");
+  const kerho = await app.sipsi.devices.create("kerhohuone");
+  await app.sipsi.devices.saveSupplies(kirkko.device.id, {
     printer: { state: "processing", acceptingJobs: true, stateReasons: ["media-low-warning"] },
     markers: [
       { name: "Black", level: 12, color: "#000000", type: "toner" },
@@ -261,9 +261,9 @@ test("supplies per device: printer state, markers, low markers by name, and onli
 
 test("a device that is offline is not online, even if it was seen earlier", async () => {
   const { app, db } = await testApp();
-  const { device } = app.sipsi.devices.create("kirkonpi");
+  const { device } = await app.sipsi.devices.create("kirkonpi");
   const earlier = new Date(Date.now() - 60 * 60_000).toISOString().replace("Z", "");
-  db.prepare("UPDATE device_tokens SET last_seen_at = ? WHERE id = ?").run(earlier, device.id);
+  await db.query("UPDATE device_tokens SET last_seen_at = $1 WHERE id = $2", [earlier, device.id]);
   const item = (await app.inject({ method: "GET", url: "/api/v1/admin/supplies", headers: ADMIN })).json().items[0];
   assert.equal(item.online, false);
   assert.equal(item.lastSeenAt, earlier);
@@ -271,9 +271,9 @@ test("a device that is offline is not online, even if it was seen earlier", asyn
 
 test("revoked devices are left out of the supplies view", async () => {
   const { app } = await testApp();
-  const { device } = app.sipsi.devices.create("vanha");
-  app.sipsi.devices.create("uusi");
-  app.sipsi.devices.revoke(device.id);
+  const { device } = await app.sipsi.devices.create("vanha");
+  await app.sipsi.devices.create("uusi");
+  await app.sipsi.devices.revoke(device.id);
   const items = (await app.inject({ method: "GET", url: "/api/v1/admin/supplies", headers: ADMIN })).json().items;
   assert.deepEqual(items.map((d) => d.name), ["uusi"]);
 });

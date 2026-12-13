@@ -25,7 +25,7 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
 /**
  * Builds the SiPSi HTTP app. Nothing listens until the caller calls listen().
  * @param {object} options
- * @param {import("node:sqlite").DatabaseSync} options.db
+ * @param {import("./db.js").Database} options.db PostgreSQL or PGlite adapter (see db.js)
  * @param {import("./storage.js").LocalStorage} options.storage
  * @param {number} [options.maxPdfBytes]
  * @param {boolean} [options.logger]

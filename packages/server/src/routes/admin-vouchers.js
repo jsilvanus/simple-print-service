@@ -17,15 +17,15 @@ export function registerAdminVoucherRoutes(app, { vouchers, resolveAdmin }) {
 
   app.get("/api/v1/admin/vouchers", async (request) => {
     requireAdmin(request);
-    return { items: vouchers.list() };
+    return { items: await vouchers.list() };
   });
 
   app.post("/api/v1/admin/vouchers", async (request, reply) => {
     requireAdmin(request);
     const body = request.body ?? {};
-    const issued = vouchers.issue({ sheets: body.sheets, expiresInDays: body.expiresInDays, purpose: body.purpose });
+    const issued = await vouchers.issue({ sheets: body.sheets, expiresInDays: body.expiresInDays, purpose: body.purpose });
     // The code and PIN are returned here only; the list never shows the PIN.
-    return reply.code(201).send({ voucher: vouchers.find(issued.id), code: issued.code, pin: issued.pin });
+    return reply.code(201).send({ voucher: await vouchers.find(issued.id), code: issued.code, pin: issued.pin });
   });
 
   app.post("/api/v1/admin/vouchers/:id/revoke", async (request) => {
@@ -37,9 +37,9 @@ export function registerAdminVoucherRoutes(app, { vouchers, resolveAdmin }) {
   app.get("/api/v1/admin/vouchers/audit", async (request) => {
     requireAdmin(request);
     const voucherId = request.query?.voucherId;
-    if (voucherId === undefined || voucherId === "") return { items: vouchers.audit(null) };
+    if (voucherId === undefined || voucherId === "") return { items: await vouchers.audit(null) };
     if (typeof voucherId !== "string") throw new HttpError(400, "voucherId must be one id");
-    if (!vouchers.find(voucherId)) throw new HttpError(404, "voucher not found");
-    return { items: vouchers.audit(voucherId) };
+    if (!(await vouchers.find(voucherId))) throw new HttpError(404, "voucher not found");
+    return { items: await vouchers.audit(voucherId) };
   });
 }

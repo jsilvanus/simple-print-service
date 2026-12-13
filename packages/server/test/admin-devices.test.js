@@ -12,7 +12,7 @@ test("device admin routes refuse callers who are not admin", async () => {
   assert.equal((await app.inject({ method: "GET", url: "/api/v1/admin/devices" })).statusCode, 403);
   const created = await app.inject({ method: "POST", url: "/api/v1/admin/devices", payload: { name: "kirkonpi" } });
   assert.equal(created.statusCode, 403);
-  assert.equal(app.sipsi.devices.list().length, 0);
+  assert.equal((await app.sipsi.devices.list()).length, 0);
 });
 
 test("an admin creates a device; the token is shown once and only its hash is kept", async () => {
@@ -32,7 +32,7 @@ test("an admin creates a device; the token is shown once and only its hash is ke
   const text = list.body;
   assert.ok(!text.includes(token), "the token must not appear in later listings");
   assert.equal(list.json().items.length, 1);
-  assert.equal(app.sipsi.devices.verify(token).id, device.id);
+  assert.equal((await app.sipsi.devices.verify(token)).id, device.id);
 });
 
 test("a device name must be 1 to 64 characters", async () => {
@@ -50,7 +50,7 @@ test("revoking a device stops its token from verifying", async () => {
   const res = await app.inject({ method: "POST", url: `/api/v1/admin/devices/${device.id}/revoke`, headers: { "x-admin": "yes" } });
   assert.equal(res.statusCode, 200);
   assert.ok(res.json().revokedAt);
-  assert.equal(app.sipsi.devices.verify(token), null);
+  assert.equal(await app.sipsi.devices.verify(token), null);
 });
 
 test("revoking an unknown device answers 404", async () => {

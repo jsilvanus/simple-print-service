@@ -14,6 +14,8 @@ FROM node:24-alpine
 # --build-arg LOCAL_PROCESSING=false; it needs WORK_BACKEND=fleet.
 ARG LOCAL_PROCESSING=true
 RUN if [ "$LOCAL_PROCESSING" = "true" ]; then apk add --no-cache poppler-utils; fi
+# Set DATABASE_URL at run time (shared PostgreSQL); without it PGlite keeps its data under /data/pgdata.
+# See docs/DATABASE.md.
 ENV NODE_ENV=production \
     SIPSI_DATA_DIR=/data \
     SIPSI_HOST=0.0.0.0 \

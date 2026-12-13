@@ -17,16 +17,24 @@ function sinceIso(nowMs) {
 }
 
 /**
- * @param {import("node:sqlite").DatabaseSync} db
+ * Every check takes an optional query function, so that the jobs store can run it inside its
+ * transaction (under the quota lock) and the count and the insert see the same state.
+ * @param {import("./db.js").Database} db
  * @param {typeof DEFAULT_LIMITS} limits
  */
 export function createQuota(db, limits = DEFAULT_LIMITS) {
-  const sumForScope = db.prepare(
-    "SELECT COALESCE(SUM(sheets), 0) AS used FROM print_jobs WHERE scope = ? AND status != 'CANCELLED' AND created_at >= ?",
-  );
-  const sumGlobal = db.prepare(
-    "SELECT COALESCE(SUM(sheets), 0) AS used FROM print_jobs WHERE status != 'CANCELLED' AND created_at >= ?",
-  );
+  /** @param {number} sheets @param {number} nowMs @param {import("./db.js").Query} q */
+  async function checkGlobal(sheets, nowMs, q) {
+    const { rows } = await q(
+      "SELECT COALESCE(SUM(sheets), 0)::int AS used FROM print_jobs WHERE status != 'CANCELLED' AND created_at >= $1",
+      [sinceIso(nowMs)],
+    );
+    const globalUsed = rows[0].used;
+    if (globalUsed + sheets > limits.globalPerHour) {
+      return { ok: false, reason: "global", limit: limits.globalPerHour, used: globalUsed };
+    }
+    return { ok: true };
+  }
 
   /**
    * @param {string} scope "phone:..." or "device:..."
@@ -36,36 +44,33 @@ export function createQuota(db, limits = DEFAULT_LIMITS) {
     return scope.startsWith("phone:") ? limits.phonePerHour : limits.devicePerHour;
   }
 
-  /** @param {number} sheets @param {number} nowMs */
-  function checkGlobal(sheets, nowMs) {
-    const globalUsed = sumGlobal.get(sinceIso(nowMs)).used;
-    if (globalUsed + sheets > limits.globalPerHour) {
-      return { ok: false, reason: "global", limit: limits.globalPerHour, used: globalUsed };
-    }
-    return { ok: true };
-  }
-
   return {
     limits,
     /**
      * Checks whether `sheets` more sheets fit for this scope and globally.
      * @param {{ scope: string, sheets: number, nowMs?: number }} input
-     * @returns {{ ok: true } | { ok: false, reason: "scope" | "global", limit: number, used: number }}
+     * @param {import("./db.js").Query} [q] query function (default: the database)
+     * @returns {Promise<{ ok: true } | { ok: false, reason: "scope" | "global", limit: number, used: number }>}
      */
-    check({ scope, sheets, nowMs = Date.now() }) {
-      const used = sumForScope.get(scope, sinceIso(nowMs)).used;
+    async check({ scope, sheets, nowMs = Date.now() }, q = db.query) {
+      const { rows } = await q(
+        "SELECT COALESCE(SUM(sheets), 0)::int AS used FROM print_jobs WHERE scope = $1 AND status != 'CANCELLED' AND created_at >= $2",
+        [scope, sinceIso(nowMs)],
+      );
+      const used = rows[0].used;
       const limit = limitFor(scope);
       if (used + sheets > limit) return { ok: false, reason: "scope", limit, used };
-      return checkGlobal(sheets, nowMs);
+      return checkGlobal(sheets, nowMs, q);
     },
     /**
      * Only the global hourly cap. Used for jobs paid from a voucher: they skip the per-phone and
      * per-device limit, but still count against the whole printer.
      * @param {{ sheets: number, nowMs?: number }} input
-     * @returns {{ ok: true } | { ok: false, reason: "global", limit: number, used: number }}
+     * @param {import("./db.js").Query} [q]
+     * @returns {Promise<{ ok: true } | { ok: false, reason: "global", limit: number, used: number }>}
      */
-    checkGlobal({ sheets, nowMs = Date.now() }) {
-      return checkGlobal(sheets, nowMs);
+    checkGlobal({ sheets, nowMs = Date.now() }, q = db.query) {
+      return checkGlobal(sheets, nowMs, q);
     },
   };
 }
