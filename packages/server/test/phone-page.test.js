@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakePdf, makeTestApp, multipartFile } from "./helpers.js";
 import { signLeafletLink } from "../src/signing.js";
+import { safeReturnUrl } from "../src/phone-return.js";
 
 const ADMIN = { resolveAdmin: () => true };
 const SESSION_SECRET = "session-secret-for-tests-0123456789";
@@ -124,4 +125,71 @@ test("without a link secret the download link route is off", async () => {
   await page.app.inject({ method: "PUT", url: `/api/v1/leaflets/${id}/pdf`, ...multipartFile("file", fakePdf(50)) });
   const res = await page.app.inject({ method: "GET", url: `/api/v1/phone/leaflets/${id}/download-link`, headers: { cookie } });
   assert.equal(res.statusCode, 404);
+});
+
+/* ---- Sissi deep link and the return address ---- */
+
+test("safeReturnUrl accepts only http and https URLs without credentials, up to 2048 characters", () => {
+  assert.equal(safeReturnUrl("https://sissi.example.org/screen/1"), "https://sissi.example.org/screen/1");
+  assert.equal(safeReturnUrl("http://192.168.1.10:8080/home?x=1#top"), "http://192.168.1.10:8080/home?x=1#top");
+  assert.equal(safeReturnUrl("https://example.org"), "https://example.org/", "normalised by URL");
+
+  assert.equal(safeReturnUrl("javascript:alert(1)"), null);
+  assert.equal(safeReturnUrl("JaVaScRiPt://example.org"), null);
+  assert.equal(safeReturnUrl("data:text/html,<script>alert(1)</script>"), null);
+  assert.equal(safeReturnUrl("ftp://example.org/file"), null);
+  assert.equal(safeReturnUrl("https://user:secret@example.org/"), null, "password in the URL");
+  assert.equal(safeReturnUrl("https://user@example.org/"), null, "user name in the URL");
+  assert.equal(safeReturnUrl("https://:@example.org/"), null, "empty credentials still marked by @");
+  assert.equal(safeReturnUrl("https://example.org/?next=a@b"), "https://example.org/?next=a@b", "@ after the path is not credentials");
+  assert.equal(safeReturnUrl("https://example.org/" + "a".repeat(2048 - 20)).length, 2048, "exactly 2048 characters is fine");
+  assert.equal(safeReturnUrl("https://example.org/" + "a".repeat(2049 - 20)), null, "2049 characters is too long");
+  assert.equal(safeReturnUrl("/relative/path"), null);
+  assert.equal(safeReturnUrl("https://"), null);
+  assert.equal(safeReturnUrl(" https://example.org/"), null, "leading space");
+  assert.equal(safeReturnUrl("https://example.org/\n"), null, "control character");
+  assert.equal(safeReturnUrl(""), null);
+  assert.equal(safeReturnUrl(null), null);
+  assert.equal(safeReturnUrl(["https://example.org/"]), null);
+});
+
+test("the page inlines the same safeReturnUrl source the unit tests use", async () => {
+  const { html } = await pageFor();
+  assert.ok(html.includes(safeReturnUrl.toString()), "function text is in the script");
+  assert.match(html, /const RETURN = safeReturnUrl\(QUERY\.get\("return"\)\);/);
+});
+
+test("the page has the deep link code: leaflet lookup, print dialog and the Finnish not-found message", async () => {
+  const { html } = await pageFor();
+  assert.match(html, /const WANT_LEAFLET = QUERY\.get\("leaflet"\);/);
+  assert.match(html, /function openDeepLink\(wanted\)/);
+  assert.match(html, /String\(leaflet\.id\) === wanted/, "id used only as a lookup key");
+  assert.match(html, /notice\("Esitettä ei löytynyt"\);/);
+  assert.match(html, /if \(WANT_LEAFLET\) openDeepLink\(WANT_LEAFLET\);/, "runs after the leaflets load");
+  assert.match(html, /openPrint\(leaflets\[i\]\);/);
+  assert.ok(!/\$\{WANT_LEAFLET|\+ WANT_LEAFLET|WANT_LEAFLET \+/.test(html), "the id never goes into markup or a URL");
+  assert.match(html, /<p id="print-result" class="status" role="status" aria-live="polite">/, "dialog announces through a live region");
+});
+
+test("the page has the Takaisin link (hidden until a valid return address) and the kiosk return", async () => {
+  const { html } = await pageFor();
+  assert.match(html, /<a id="return-link" class="button secondary" href="#" hidden>Takaisin<\/a>/);
+  assert.match(html, /returnLink\.href = RETURN;/);
+  assert.match(html, /location\.assign\(RETURN\)/);
+  assert.match(html, /const RETURN_IDLE_MS = 30 \* 1000;/);
+  assert.match(html, /printedInKiosk \? RETURN_IDLE_MS : IDLE_MS/);
+  assert.match(html, /\[hidden\] \{ display: none !important; \}/, "hidden overrides the button display rule");
+});
+
+test("the strict CSP stays the same on a deep link page with a return address", async () => {
+  const { app, token } = await pageFor();
+  const res = await app.inject({
+    method: "GET",
+    url: `/p/${token}?leaflet=abc&kiosk=1&return=${encodeURIComponent("https://sissi.example.org/")}`,
+  });
+  assert.equal(res.statusCode, 200);
+  const csp = res.headers["content-security-policy"];
+  assert.match(csp, /script-src 'nonce-[A-Za-z0-9+/=]+'/);
+  assert.ok(!/unsafe-inline|unsafe-eval|navigate-to/.test(csp));
+  assert.match(csp, /form-action 'self'/);
 });

@@ -53,11 +53,42 @@ Past that, 429 with `Retry-After`. The counter is in memory, per process. Behind
 - "Tulosta oma PDF" (only with a voucher in use and `SIPSI_PHONE_PDF_UPLOAD=on`): a PDF from the phone,
   see [VOUCHERS.md](VOUCHERS.md#upload-pdf-from-the-phone). The section is hidden until `GET /api/v1/vouchers/config`
   says upload is on and a token is held.
-- Tablet kiosk: the same page at `?kiosk=1` resets to the first leaflet after 60 s without interaction.
+- Tablet kiosk: the same page at `?kiosk=1` resets to the first leaflet after 60 s without interaction
+  (with a valid `return`, see below, it goes back to that address instead).
+
+## Deep link parameters
+
+The sticker URL takes three optional query parameters. They are read by the page script only; the server
+ignores them. Sissi (digital signage) uses them for tap-to-print.
+
+| Parameter | Meaning |
+| --- | --- |
+| `leaflet=<id>` | After the leaflets load, the carousel jumps to that leaflet and its print dialog opens (focus goes into the dialog, the result line is announced). The id is only a lookup key. An unknown or inactive id shows "Esitettä ei löytynyt" in the live region and the normal landing view. |
+| `kiosk=1` | Kiosk mode: 60 s without interaction resets the page (see above). |
+| `return=<url>` | Where to go back to. Used only when it passes the strict check below; otherwise it is ignored. |
+
+Example: `<SIPSI_PUBLIC_URL>/p/<token>?leaflet=<leaflet id>&kiosk=1&return=https%3A%2F%2Fsissi.example.org%2Fscreen%2F1`
+
+Rules for `return` (`safeReturnUrl` in `packages/server/src/phone-return.js`, the same source runs in the page):
+
+- At most 2048 characters, no spaces or control characters.
+- Parsed as an absolute URL; only `http:` and `https:` are accepted (`javascript:`, `data:` and others are ignored).
+- No credentials: a user name or password before the host is refused.
+- The page keeps the normalised URL and nothing else from it.
+
+With a valid `return`:
+
+- A **Takaisin** link (44 px, at the top of the page) is shown in every mode.
+- Kiosk mode: after 60 s without interaction the page navigates to `return` (instead of resetting to the first leaflet).
+- Kiosk mode, after a successful print: the job status stays on screen, and the page navigates to `return`
+  after 30 s without interaction. It does not navigate at once.
+
+A plain location change is used, so the Content-Security-Policy is unchanged; no `navigate-to` or `form-action`
+change is needed.
 - The PDF download uses a signed link of five minutes (`GET /api/v1/phone/leaflets/:id/download-link`) when
   `SIPSI_LINK_SECRET` is set, else the plain PDF endpoint.
 
 ## Tests
 
 `packages/server/test/sticker.test.js`, `phone-session.test.js`, `phone-page.test.js`, `rate-limit.test.js`
-and `limits.test.js`.
+and `limits.test.js`. The return address rules are tested in `phone-page.test.js` as well.

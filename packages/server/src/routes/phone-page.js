@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { HttpError } from "../errors.js";
 import { signLeafletLink } from "../signing.js";
+import { safeReturnUrl } from "../phone-return.js";
 
 /** How long a signed PDF link from /download-link lasts (seconds). */
 export const DOWNLOAD_LINK_SECONDS = 5 * 60;
@@ -78,6 +79,7 @@ export function renderPhonePage({ voucherEnabled, uploadEnabled = false, signedL
   h3 { font-size: 1.15rem; margin: 8px 0; }
   p { margin: 8px 0; }
   .muted { color: var(--muted); }
+  [hidden] { display: none !important; }
   .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .skip { position: absolute; left: 8px; top: -100px; background: var(--accent); color: var(--accent-fg); padding: 8px 12px; border-radius: 6px; }
   .skip:focus { top: 8px; }
@@ -116,6 +118,7 @@ export function renderPhonePage({ voucherEnabled, uploadEnabled = false, signedL
 <a class="skip" href="#main">Siirry sisältöön</a>
 <header>
   <h1>Esitteiden itsetulostus</h1>
+  <p><a id="return-link" class="button secondary" href="#" hidden>Takaisin</a></p>
   <div class="toggles" role="group" aria-label="Näkymän asetukset">
     <button type="button" id="tg-contrast" aria-pressed="false">Suuri kontrasti</button>
     <button type="button" id="tg-text" aria-pressed="false">Suuri teksti</button>
@@ -191,14 +194,24 @@ ${voucherSection}${uploadSection}
 <script nonce="${nonce}">
 (() => {
   "use strict";
+  // Inlined from src/phone-return.js (the same source the unit tests use).
+  ${safeReturnUrl.toString()}
   const $ = (id) => document.getElementById(id);
   // The page may sit under a path prefix behind a proxy: API calls follow the page's own location.
   const BASE = location.pathname.replace(/\\/p\\/[^/]+\\/?$/, "");
   const API = BASE + "/api/v1";
   const SIGNED = document.body.dataset.signedLinks === "yes";
   const VOUCHERS = document.getElementById("voucher-section") !== null;
-  const KIOSK = new URLSearchParams(location.search).get("kiosk") === "1";
+  const QUERY = new URLSearchParams(location.search);
+  const KIOSK = QUERY.get("kiosk") === "1";
+  // Deep link from Sissi: ?leaflet=<id> opens that leaflet's print dialog once the leaflets are loaded.
+  // The id is only a lookup key; it is never written into HTML or a URL.
+  const WANT_LEAFLET = QUERY.get("leaflet");
+  // Where the Takaisin link and the kiosk idle return go. Invalid values are ignored.
+  const RETURN = safeReturnUrl(QUERY.get("return"));
   const IDLE_MS = 60 * 1000;
+  // After a print in kiosk mode with a return address, the reader gets 30 s to read the status.
+  const RETURN_IDLE_MS = 30 * 1000;
   const AUTOPLAY_MS = 8 * 1000;
   const POLL_MS = 2 * 1000;
   const POLL_TRIES = 30;
@@ -391,6 +404,20 @@ ${voucherSection}${uploadSection}
   const result = $("print-result");
   let printing = null;
   let pollRun = 0;
+  let printedInKiosk = false;
+
+  // Sissi deep link: jump to the leaflet and open its print dialog. Unknown or inactive ids get a
+  // polite message and the normal landing view (the list holds active leaflets only).
+  function openDeepLink(wanted) {
+    const i = leaflets.findIndex((leaflet) => String(leaflet.id) === wanted);
+    if (i < 0) {
+      notice("Esitettä ei löytynyt");
+      return;
+    }
+    showSlide(i);
+    openPrint(leaflets[i]);
+    say(result, "Esite valittu: " + leaflets[i].title + ". Valitse kappalemäärä ja tulosta.");
+  }
 
   function openPrint(leaflet) {
     printing = leaflet;
@@ -450,6 +477,10 @@ ${voucherSection}${uploadSection}
       if (run !== pollRun) return;
       say(result, "Tulostustyö on lähetetty. Tila: " + (STATUS_FI[job.status] || job.status) + ".");
       watchJob(job.id, () => run === pollRun, result);
+      if (KIOSK && RETURN) {
+        printedInKiosk = true;
+        resetIdle();
+      }
     } catch (error) {
       if (run !== pollRun) return;
       if (error.status === 401 && storageGet("sessionStorage", VOUCHER_KEY)) {
@@ -600,9 +631,14 @@ ${voucherSection}${uploadSection}
       .catch(() => {});
   }
 
-  /* ---- Kiosk mode: 60 s without interaction returns the landing view to its start ---- */
+  /* ---- Kiosk mode: 60 s without interaction returns the landing view to its start (or to the return address) ---- */
   let idleTimer = null;
+  // With a valid return address the idle reset goes back to it (the kiosk's caller), else to the first leaflet.
   function kioskReset() {
+    if (RETURN) {
+      location.assign(RETURN);
+      return;
+    }
     if (dialog.open) closePrint();
     showLanding(0);
     setAuto(false);
@@ -611,11 +647,16 @@ ${voucherSection}${uploadSection}
   function resetIdle() {
     if (!KIOSK) return;
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(kioskReset, IDLE_MS);
+    idleTimer = setTimeout(kioskReset, printedInKiosk ? RETURN_IDLE_MS : IDLE_MS);
   }
   if (KIOSK) {
     ["pointerdown", "keydown", "touchstart", "input"].forEach((type) => document.addEventListener(type, resetIdle, { passive: true }));
     resetIdle();
+  }
+  if (RETURN) {
+    const returnLink = $("return-link");
+    returnLink.href = RETURN;
+    returnLink.hidden = false;
   }
 
   /* ---- Start ---- */
@@ -630,6 +671,7 @@ ${voucherSection}${uploadSection}
     $("empty").hidden = leaflets.length > 0;
     if (leaflets.length) showSlide(0);
     renderGallery();
+    if (WANT_LEAFLET) openDeepLink(WANT_LEAFLET);
     if (!leaflets.length) {
       $("print-current").disabled = true;
       $("prev").disabled = true;
