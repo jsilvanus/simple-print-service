@@ -210,6 +210,53 @@ export const openapiDocument = {
         },
       },
     },
+    "/api/v1/admin/sticker": {
+      get: {
+        summary: "The sticker token and the full sticker URL (admin)",
+        responses: {
+          200: { description: "Sticker", content: { "application/json": { schema: { $ref: "#/components/schemas/Sticker" } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/sticker/rotate": {
+      post: {
+        summary: "Replace the sticker token (admin); the old sticker URL answers 404 and phone sessions end",
+        responses: {
+          200: { description: "New sticker", content: { "application/json": { schema: { $ref: "#/components/schemas/Sticker" } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/limits": {
+      get: {
+        summary: "Hourly sheet limits (admin)",
+        responses: {
+          200: { description: "Limits", content: { "application/json": { schema: { $ref: "#/components/schemas/Limits" } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+      put: {
+        summary: "Change one or more hourly sheet limits (admin); the new values apply to the next check",
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/LimitsInput" } } } },
+        responses: {
+          200: { description: "Limits after the change", content: { "application/json": { schema: { $ref: "#/components/schemas/Limits" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/phone/leaflets/{id}/download-link": {
+      get: {
+        summary: "Short-lived signed link to a leaflet PDF (phone session or device token; needs SIPSI_LINK_SECRET)",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: {
+          200: { description: "Link", content: { "application/json": { schema: { $ref: "#/components/schemas/DownloadLink" } } } },
+          401: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/health": {
       get: {
         summary: "Health check",
@@ -375,6 +422,41 @@ export const openapiDocument = {
       Error: { description: "Error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
     },
     schemas: {
+      Sticker: {
+        type: "object",
+        required: ["token", "url"],
+        properties: {
+          token: { type: "string", description: "Secret part of the sticker URL" },
+          url: { type: "string", description: "Full sticker URL (PUBLIC_URL/p/token), or /p/token when no public URL is set" },
+        },
+      },
+      Limits: {
+        type: "object",
+        required: ["phonePerHour", "devicePerHour", "globalPerHour"],
+        properties: {
+          phonePerHour: { type: "integer", minimum: 0, maximum: 10000, default: 10 },
+          devicePerHour: { type: "integer", minimum: 0, maximum: 10000, default: 20 },
+          globalPerHour: { type: "integer", minimum: 0, maximum: 10000, default: 60 },
+        },
+      },
+      LimitsInput: {
+        type: "object",
+        minProperties: 1,
+        additionalProperties: false,
+        properties: {
+          phonePerHour: { type: "integer", minimum: 0, maximum: 10000 },
+          devicePerHour: { type: "integer", minimum: 0, maximum: 10000 },
+          globalPerHour: { type: "integer", minimum: 0, maximum: 10000 },
+        },
+      },
+      DownloadLink: {
+        type: "object",
+        required: ["url", "expiresAt"],
+        properties: {
+          url: { type: "string", description: "Path of the signed PDF download (valid for five minutes)" },
+          expiresAt: { type: "string", format: "date-time" },
+        },
+      },
       Leaflet: {
         type: "object",
         required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "enableOn", "disableOn", "isActive", "tags", "position", "createdAt", "updatedAt"],

@@ -5,7 +5,12 @@ import { HttpError } from "./errors.js";
 import { createLeafletStore } from "./leaflets.js";
 import { registerLeafletRoutes } from "./routes/leaflets.js";
 import { openapiDocument } from "./openapi.js";
-import { createQuota, DEFAULT_LIMITS } from "./quota.js";
+import { createQuota } from "./quota.js";
+import { createSettingsStore, createStickerStore } from "./settings.js";
+import { createPhoneSessions, createScopeResolver } from "./phone-session.js";
+import { createRateLimiter } from "./rate-limit.js";
+import { registerPhoneRoutes } from "./routes/phone-page.js";
+import { registerAdminSettingsRoutes } from "./routes/admin-settings.js";
 import { createJobStore } from "./jobs.js";
 import { registerJobRoutes } from "./routes/jobs.js";
 import { registerSignedRoutes } from "./routes/signed.js";
@@ -29,9 +34,17 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
  * @param {import("./storage.js").LocalStorage} options.storage
  * @param {number} [options.maxPdfBytes]
  * @param {boolean} [options.logger]
- * @param {(request: import("fastify").FastifyRequest) => string | null} [options.resolveScope]
- *   Maps a request to who prints ("phone:..." or "device:..."). Default: nobody (401 on job routes).
- * @param {Partial<typeof DEFAULT_LIMITS>} [options.limits]
+ * @param {(request: import("fastify").FastifyRequest) => Promise<string | null>} [options.resolveScope]
+ *   Maps a request to who prints ("phone:..." or "device:..."). Default: the phone session cookie
+ *   and the device bearer tokens (see phone-session.js).
+ * @param {Partial<import("./quota.js").DEFAULT_LIMITS>} [options.limits]
+ *   Fixed hourly limits for tests. Without it, the limits are read from the settings (admin page).
+ * @param {string | null} [options.sessionSecret] HMAC key for phone session cookies (SIPSI_SESSION_SECRET).
+ *   Null: no phone sessions, so phones cannot print.
+ * @param {string | null} [options.publicUrl] Public base URL (SIPSI_PUBLIC_URL), used for the sticker URL.
+ * @param {boolean} [options.secureCookies] Phone cookie gets the Secure flag (public URL is https).
+ * @param {number} [options.rateLimitPerMinute] Per-IP limit on /p/* and POST /api/v1/jobs (default 60).
+ * @param {boolean} [options.trustProxy] Trust X-Forwarded-For (behind the reverse proxy).
  * @param {(request: import("fastify").FastifyRequest) => boolean} [options.resolveAdmin]
  *   True for an admin session. Default: nobody, so the admin routes answer 403.
  * @param {{ auth: object, secure: boolean, basePath?: string, log?: (m: string) => void } | null} [options.adminAuth]
@@ -45,7 +58,6 @@ export async function buildApp({
   storage,
   maxPdfBytes = DEFAULT_MAX_PDF_BYTES,
   logger = false,
-  resolveScope = () => null,
   limits = {},
   linkSecret = null,
   voucherSecret = null,
@@ -53,8 +65,14 @@ export async function buildApp({
   adminAuth = null,
   verifyBearer = null,
   pdfRenderer = undefined,
+  resolveScope: resolveScopeOption = null,
+  sessionSecret = null,
+  publicUrl = null,
+  secureCookies = false,
+  rateLimitPerMinute = 60,
+  trustProxy = false,
 }) {
-  const app = Fastify({ logger, bodyLimit: 64 * 1024 });
+  const app = Fastify({ logger, bodyLimit: 64 * 1024, trustProxy });
 
   await app.register(multipart, { limits: { fileSize: maxPdfBytes, files: 1, fields: 0 } });
   await app.register(websocket);
@@ -71,6 +89,18 @@ export async function buildApp({
     }
     request.log.error({ err: error }, "request failed");
     return reply.code(500).send({ error: "internal error" });
+  });
+
+  // Rate limit for the public entry points: the sticker page (/p/*) and job creation. Per client IP.
+  app.addHook("onRequest", async (request, reply) => {
+    const path = request.url.split("?")[0];
+    const limited = path.startsWith("/p/") || (request.method === "POST" && path === "/api/v1/jobs");
+    if (!limited) return;
+    const verdict = limiter.hit(request.ip);
+    if (!verdict.ok) {
+      reply.header("Retry-After", String(verdict.retryAfterSeconds));
+      return reply.code(429).send({ error: "too many requests, try again in a minute" });
+    }
   });
 
   app.setNotFoundHandler((request, reply) => reply.code(404).send({ error: "not found" }));
@@ -95,8 +125,18 @@ export async function buildApp({
   const store = createLeafletStore({ db, storage, pdfRenderer });
   registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer, resolveAdmin });
 
-  const quota = createQuota(db, { ...DEFAULT_LIMITS, ...limits });
+  const settings = createSettingsStore({ db });
+  const stickers = createStickerStore({ db, settings });
+  await stickers.ensure();
+  const quota = createQuota(db, limits && Object.keys(limits).length ? limits : (q) => settings.getLimits(q));
   const devices = createDeviceStore({ db });
+  const sessions = createPhoneSessions({
+    secret: sessionSecret,
+    currentStickerToken: () => stickers.current(),
+    secure: secureCookies,
+  });
+  const resolveScope = resolveScopeOption ?? createScopeResolver({ devices, sessions });
+  const limiter = createRateLimiter({ limit: rateLimitPerMinute });
   /** @type {ReturnType<typeof createAgentHub> | null} */
   let hub = null;
   const jobs = createJobStore({
@@ -109,6 +149,13 @@ export async function buildApp({
   });
   hub = createAgentHub({ jobs, devices, linkSecret, log: (m) => app.log.info(m) });
   registerJobRoutes(app, { jobs, resolveScope });
+  const scopeOf = async (request) => {
+    const scope = await resolveScope(request);
+    if (!scope) throw new HttpError(401, "sign in with a phone session or a device token");
+    return scope;
+  };
+  registerPhoneRoutes(app, { stickers, sessions, scopeOf, store, linkSecret, voucherEnabled: voucherSecret !== null });
+  registerAdminSettingsRoutes(app, { stickers, settings, publicUrl, resolveAdmin });
   registerSignedRoutes(app, { store, secret: linkSecret });
 
   app.get("/api/v1/agent/socket", { websocket: true }, (socket) => hub.handle(socket));
@@ -118,7 +165,7 @@ export async function buildApp({
   registerAdminVoucherRoutes(app, { vouchers, resolveAdmin });
   if (adminAuth) registerAdminAuthRoutes(app, adminAuth);
   registerAdminPage(app);
-  app.decorate("sipsi", { devices, jobs, hub, vouchers });
+  app.decorate("sipsi", { devices, jobs, hub, vouchers, settings, stickers });
 
   return app;
 }

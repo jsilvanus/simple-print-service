@@ -61,3 +61,31 @@ test("the admin page has the job log and supplies sections", async () => {
   assert.match(html, /Vähissä: /);
   assert.ok(!/innerHTML/.test(html), "job and supplies data are written with textContent only");
 });
+
+test("the admin page has the Tarra section with the URL, copy and rotate controls", async () => {
+  const { app } = await makeTestApp({ resolveAdmin: () => false });
+  const html = (await app.inject({ method: "GET", url: "/admin" })).body;
+  assert.match(html, /<h2 id="sticker-heading">Tarra<\/h2>/);
+  assert.match(html, /<label for="sticker-url">Tarran osoite<\/label>/);
+  assert.match(html, /<input id="sticker-url" type="text" readonly/);
+  assert.match(html, /<button type="button" id="sticker-copy" class="secondary">Kopioi osoite<\/button>/);
+  assert.match(html, /<button type="button" id="sticker-rotate" class="danger">Vaihda osoite<\/button>/);
+  assert.match(html, /<div id="sticker-status" class="status" role="status" aria-live="polite"><\/div>/);
+  // The rotate button asks first; the script calls the sticker API.
+  assert.match(html, /confirm\("Vaihdetaanko tarran osoite\?/);
+  assert.match(html, /"\/api\/v1\/admin\/sticker\/rotate", \{ method: "POST" \}/);
+  assert.match(html, /"\/api\/v1\/admin\/sticker"\)/);
+});
+
+test("the admin page has the Rajat section with one labelled field per limit", async () => {
+  const { app } = await makeTestApp({ resolveAdmin: () => false });
+  const html = (await app.inject({ method: "GET", url: "/admin" })).body;
+  assert.match(html, /<h2 id="limits-heading">Rajat<\/h2>/);
+  assert.match(html, /<label for="lim-phone">Puhelin, arkkia tunnissa<\/label>/);
+  assert.match(html, /<label for="lim-device">Laite, arkkia tunnissa<\/label>/);
+  assert.match(html, /<label for="lim-global">Koko printteri, arkkia tunnissa<\/label>/);
+  assert.match(html, /<input id="lim-phone" name="phonePerHour" type="number" min="0" max="10000"/);
+  assert.match(html, /<div id="limits-status" class="status" role="status" aria-live="polite"><\/div>/);
+  assert.match(html, /"\/api\/v1\/admin\/limits", \{ method: "PUT"/);
+  assert.ok(!/innerHTML/.test(html), "still textContent only");
+});

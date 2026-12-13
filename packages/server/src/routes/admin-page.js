@@ -57,6 +57,39 @@ const PAGE = `<!doctype html>
     <tbody id="devices"></tbody>
   </table>
 
+  <section aria-labelledby="sticker-heading">
+    <h2 id="sticker-heading">Tarra</h2>
+    <p class="muted">Tarran osoite avaa puhelimen tulostussivun. Tee tarrasta QR-koodi tästä osoitteesta millä tahansa QR-koodigeneraattorilla ja kiinnitä se paikalle. Jos osoite vuotaa, vaihda se: vanha osoite lakkaa toimimasta heti ja puhelimien istunnot päättyvät.</p>
+    <div class="field">
+      <label for="sticker-url">Tarran osoite</label><br>
+      <input id="sticker-url" type="text" readonly autocomplete="off" spellcheck="false">
+    </div>
+    <button type="button" id="sticker-copy" class="secondary">Kopioi osoite</button>
+    <button type="button" id="sticker-rotate" class="danger">Vaihda osoite</button>
+    <div id="sticker-status" class="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <section aria-labelledby="limits-heading">
+    <h2 id="limits-heading">Rajat</h2>
+    <p class="muted">Arkkia tunnissa. Puhelin: yksi puhelinistunto. Laite: tabletti tai kioski. Koko printteri: kaikki yhteensä. Arvo 0 pysäyttää tulostuksen kyseiseltä osalta.</p>
+    <form id="limits-form" aria-labelledby="limits-heading">
+      <div class="field">
+        <label for="lim-phone">Puhelin, arkkia tunnissa</label><br>
+        <input id="lim-phone" name="phonePerHour" type="number" min="0" max="10000" step="1" required>
+      </div>
+      <div class="field">
+        <label for="lim-device">Laite, arkkia tunnissa</label><br>
+        <input id="lim-device" name="devicePerHour" type="number" min="0" max="10000" step="1" required>
+      </div>
+      <div class="field">
+        <label for="lim-global">Koko printteri, arkkia tunnissa</label><br>
+        <input id="lim-global" name="globalPerHour" type="number" min="0" max="10000" step="1" required>
+      </div>
+      <button type="submit">Tallenna rajat</button>
+    </form>
+    <div id="limits-status" class="status" role="status" aria-live="polite"></div>
+  </section>
+
   <section aria-labelledby="leaflets-heading">
     <h2 id="leaflets-heading">Esitteet</h2>
     <p class="muted">Järjestys näkyy kansiossa sellaisena kuin se on tässä. Ylin esite on ensimmäinen. Pois käytöstä olevat esitteet eivät näy tulostajille.</p>
@@ -784,7 +817,77 @@ const PAGE = `<!doctype html>
     $("vouchers").querySelector("button[data-key$=':audit']")?.focus();
   });
 
+  /* ---- Tarra ---- */
+  function saySticker(text) { $("sticker-status").textContent = text; }
+
+  async function loadSticker() {
+    try {
+      const sticker = await call("/api/v1/admin/sticker");
+      $("sticker-url").value = sticker.url;
+    } catch (error) {
+      saySticker("Tarran osoitteen haku epäonnistui: " + error.message);
+    }
+  }
+
+  $("sticker-copy").addEventListener("click", async () => {
+    const field = $("sticker-url");
+    try {
+      await navigator.clipboard.writeText(field.value);
+      saySticker("Osoite kopioitu.");
+    } catch (error) {
+      field.select();
+      saySticker("Kopiointi ei onnistunut. Osoite on valittu, kopioi se käsin.");
+    }
+  });
+
+  $("sticker-rotate").addEventListener("click", async () => {
+    if (!confirm("Vaihdetaanko tarran osoite? Vanha osoite lakkaa toimimasta heti, ja tarra on tulostettava uudelleen.")) return;
+    try {
+      const sticker = await call("/api/v1/admin/sticker/rotate", { method: "POST" });
+      $("sticker-url").value = sticker.url;
+      saySticker("Uusi osoite on käytössä. Vanha tarra ei toimi enää.");
+    } catch (error) {
+      saySticker("Vaihto epäonnistui: " + error.message);
+    }
+  });
+
+  /* ---- Rajat ---- */
+  const LIMIT_FIELDS = { phonePerHour: "lim-phone", devicePerHour: "lim-device", globalPerHour: "lim-global" };
+
+  function sayLimits(text) { $("limits-status").textContent = text; }
+
+  async function loadLimits() {
+    try {
+      const limits = await call("/api/v1/admin/limits");
+      for (const [name, id] of Object.entries(LIMIT_FIELDS)) $(id).value = String(limits[name]);
+    } catch (error) {
+      sayLimits("Rajojen haku epäonnistui: " + error.message);
+    }
+  }
+
+  $("limits-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const body = {};
+    for (const [name, id] of Object.entries(LIMIT_FIELDS)) {
+      const value = $(id).value.trim();
+      body[name] = value === "" ? NaN : Number(value);
+    }
+    if (Object.values(body).some((n) => !Number.isInteger(n) || n < 0 || n > 10000)) {
+      sayLimits("Jokaisen rajan on oltava kokonaisluku 0:sta 10000:een.");
+      return;
+    }
+    try {
+      const limits = await call("/api/v1/admin/limits", { method: "PUT", body: JSON.stringify(body) });
+      for (const [name, id] of Object.entries(LIMIT_FIELDS)) $(id).value = String(limits[name]);
+      sayLimits("Rajat tallennettu.");
+    } catch (error) {
+      sayLimits("Tallennus epäonnistui: " + error.message);
+    }
+  });
+
   load();
+  loadSticker();
+  loadLimits();
   loadLeaflets();
   loadJobs(false);
   loadSupplies();
