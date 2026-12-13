@@ -82,6 +82,7 @@ in the repository.
 | `SIPSI_TUNNUS_CLIENT_ID` | admin sign-in | Tunnus client id. |
 | `SIPSI_TUNNUS_CLIENT_SECRET` | admin sign-in | Tunnus client secret. Secret. |
 | `SIPSI_ADMIN_GROUP` | admin sign-in | Tunnus group whose members are admins. |
+| `SIPSI_PUBLISH_GROUPS` | leaflet routes (bearer) | Optional comma list of extra Tunnus groups (for example the Canva write group) that may create, edit and upload leaflets with a bearer token, like the admin group. No other admin rights. |
 | `SIPSI_SESSION_SECRET` | admin sign-in, phone printing | Signs the admin and phone session cookies, at least 32 characters. Without it phones cannot print. Secret. |
 | `SIPSI_RATE_LIMIT_PER_MINUTE` | no | Per-IP limit on the sticker page and job creation, default 60. |
 | `SIPSI_TRUST_PROXY` | behind a proxy | `1` takes the client address from `X-Forwarded-For`. |
