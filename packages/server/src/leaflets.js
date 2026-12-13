@@ -379,7 +379,14 @@ export function createLeafletStore({ db, storage, pdfRenderer = createPdfRendere
     async delete(id) {
       const row = await requireRow(id);
       // print_jobs.leaflet_id is ON DELETE RESTRICT: a database error (23503) comes back when jobs exist.
-      await db.query("DELETE FROM leaflets WHERE id = $1", [id]);
+      try {
+        await db.query("DELETE FROM leaflets WHERE id = $1", [id]);
+      } catch (error) {
+        if (error.code === "23503" || /foreign key/i.test(error.message)) {
+          throw new HttpError(409, "leaflet has print jobs and cannot be deleted");
+        }
+        throw error;
+      }
       if (row.storage_key) await storage.remove(row.storage_key);
       if (row.thumbnail_key) await storage.remove(row.thumbnail_key);
     },
