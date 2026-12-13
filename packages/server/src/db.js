@@ -50,9 +50,36 @@ export function openDatabase(file = ":memory:") {
       supplies_json TEXT,
       supplies_at TEXT
     );
+    CREATE TABLE IF NOT EXISTS vouchers (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      pin_hash TEXT NOT NULL,
+      pin_salt TEXT NOT NULL,
+      sheets_total INTEGER NOT NULL,
+      sheets_used INTEGER NOT NULL DEFAULT 0,
+      expires_at TEXT NOT NULL,
+      revoked_at TEXT,
+      purpose TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS voucher_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at TEXT NOT NULL,
+      voucher_id TEXT,
+      event TEXT NOT NULL CHECK (event IN ('issue', 'redeem', 'use', 'revoke', 'reject')),
+      device_scope TEXT,
+      sheets INTEGER,
+      job_id TEXT,
+      reason TEXT
+    );
     CREATE INDEX IF NOT EXISTS print_jobs_scope_created ON print_jobs (scope, created_at);
     CREATE INDEX IF NOT EXISTS print_jobs_created ON print_jobs (created_at);
+    CREATE INDEX IF NOT EXISTS voucher_audit_voucher_at ON voucher_audit (voucher_id, at);
   `);
+  const jobCols = db.prepare("PRAGMA table_info(print_jobs)").all();
+  if (!jobCols.some((c) => c.name === "voucher_id")) {
+    db.exec("ALTER TABLE print_jobs ADD COLUMN voucher_id TEXT");
+  }
   const cols = db.prepare("PRAGMA table_info(leaflets)").all();
   if (!cols.some((c) => c.name === "sides")) {
     db.exec("ALTER TABLE leaflets ADD COLUMN sides TEXT NOT NULL DEFAULT 'one-sided'");

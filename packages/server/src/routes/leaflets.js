@@ -20,16 +20,31 @@ export async function readPdfUpload(request, maxPdfBytes) {
 /**
  * Leaflet routes under /api/v1/leaflets.
  * @param {import("fastify").FastifyInstance} app
- * @param {{ store: ReturnType<import("../leaflets.js").createLeafletStore>, maxPdfBytes: number }} deps
+ * @param {{
+ *   store: ReturnType<import("../leaflets.js").createLeafletStore>,
+ *   maxPdfBytes: number,
+ *   verifyBearer?: ((request: import("fastify").FastifyRequest) => Promise<void>) | null,
+ *   resolveAdmin?: (request: import("fastify").FastifyRequest) => boolean,
+ * }} deps
  */
-export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = null }) {
+export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = null, resolveAdmin = () => false }) {
   async function requireAuth(request) {
     if (verifyBearer) await verifyBearer(request);
   }
 
+  /**
+   * Inactive leaflets are not for the public. With a bearer verifier the caller's token decides;
+   * without one, only an admin session may see them (403 otherwise).
+   * @param {import("fastify").FastifyRequest} request
+   */
+  async function requireInactiveAccess(request) {
+    if (verifyBearer) return verifyBearer(request);
+    if (!resolveAdmin(request)) throw new HttpError(403, "admin sign-in required");
+  }
+
   app.get("/api/v1/leaflets", async (request) => {
     const includeInactive = request.query?.includeInactive === "true";
-    if (includeInactive) await requireAuth(request);
+    if (includeInactive) await requireInactiveAccess(request);
     return {
       items: store.list({ includeInactive, q: request.query?.q, tag: request.query?.tag }),
     };
@@ -37,7 +52,7 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = 
 
   app.get("/api/v1/leaflets/tags", async (request) => {
     const includeInactive = request.query?.includeInactive === "true";
-    if (includeInactive) await requireAuth(request);
+    if (includeInactive) await requireInactiveAccess(request);
     return {
       items: store.listTags({ includeInactive, q: request.query?.q }),
     };

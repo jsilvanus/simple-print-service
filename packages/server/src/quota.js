@@ -36,6 +36,15 @@ export function createQuota(db, limits = DEFAULT_LIMITS) {
     return scope.startsWith("phone:") ? limits.phonePerHour : limits.devicePerHour;
   }
 
+  /** @param {number} sheets @param {number} nowMs */
+  function checkGlobal(sheets, nowMs) {
+    const globalUsed = sumGlobal.get(sinceIso(nowMs)).used;
+    if (globalUsed + sheets > limits.globalPerHour) {
+      return { ok: false, reason: "global", limit: limits.globalPerHour, used: globalUsed };
+    }
+    return { ok: true };
+  }
+
   return {
     limits,
     /**
@@ -44,15 +53,19 @@ export function createQuota(db, limits = DEFAULT_LIMITS) {
      * @returns {{ ok: true } | { ok: false, reason: "scope" | "global", limit: number, used: number }}
      */
     check({ scope, sheets, nowMs = Date.now() }) {
-      const since = sinceIso(nowMs);
-      const used = sumForScope.get(scope, since).used;
+      const used = sumForScope.get(scope, sinceIso(nowMs)).used;
       const limit = limitFor(scope);
       if (used + sheets > limit) return { ok: false, reason: "scope", limit, used };
-      const globalUsed = sumGlobal.get(since).used;
-      if (globalUsed + sheets > limits.globalPerHour) {
-        return { ok: false, reason: "global", limit: limits.globalPerHour, used: globalUsed };
-      }
-      return { ok: true };
+      return checkGlobal(sheets, nowMs);
+    },
+    /**
+     * Only the global hourly cap. Used for jobs paid from a voucher: they skip the per-phone and
+     * per-device limit, but still count against the whole printer.
+     * @param {{ sheets: number, nowMs?: number }} input
+     * @returns {{ ok: true } | { ok: false, reason: "global", limit: number, used: number }}
+     */
+    checkGlobal({ sheets, nowMs = Date.now() }) {
+      return checkGlobal(sheets, nowMs);
     },
   };
 }

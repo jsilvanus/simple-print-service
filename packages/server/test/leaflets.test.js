@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "../src/db.js";
+import { HttpError } from "../src/errors.js";
 import { fakePdf, makeTestApp, multipartFile } from "./helpers.js";
 
 test("create, list, get, update and delete a leaflet", async () => {
@@ -130,7 +131,7 @@ test("leaflet sides defaults to one-sided and validates folded two-sided-short-e
 });
 
 test("timed gate (enableOn / disableOn) hides inactive leaflets and blocks print jobs", async () => {
-  const { app } = await makeTestApp({ resolveScope: () => "phone:session1" });
+  const { app } = await makeTestApp({ resolveScope: () => "phone:session1", resolveAdmin: (r) => r.headers["x-admin"] === "yes" });
   const future = await app.inject({
     method: "POST",
     url: "/api/v1/leaflets",
@@ -147,7 +148,7 @@ test("timed gate (enableOn / disableOn) hides inactive leaflets and blocks print
   const defaultList = await app.inject({ method: "GET", url: "/api/v1/leaflets" });
   assert.equal(defaultList.json().items.length, 0);
 
-  const allList = await app.inject({ method: "GET", url: "/api/v1/leaflets?includeInactive=true" });
+  const allList = await app.inject({ method: "GET", url: "/api/v1/leaflets?includeInactive=true", headers: { "x-admin": "yes" } });
   assert.equal(allList.json().items.length, 1);
 
   const blockedJob = await app.inject({
@@ -167,7 +168,7 @@ test("timed gate (enableOn / disableOn) hides inactive leaflets and blocks print
 });
 
 test("tags normalize, validate, persist, filter, and list via /api/v1/leaflets/tags", async () => {
-  const { app } = await makeTestApp();
+  const { app } = await makeTestApp({ resolveAdmin: (r) => r.headers["x-admin"] === "yes" });
 
   // Omitting tags defaults to []
   const plain = await app.inject({
@@ -246,7 +247,7 @@ test("tags normalize, validate, persist, filter, and list via /api/v1/leaflets/t
   const tagsQ = await app.inject({ method: "GET", url: "/api/v1/leaflets/tags?q=nuo" });
   assert.deepEqual(tagsQ.json().items, ["Nuoret"]);
 
-  const tagsAll = await app.inject({ method: "GET", url: "/api/v1/leaflets/tags?includeInactive=true" });
+  const tagsAll = await app.inject({ method: "GET", url: "/api/v1/leaflets/tags?includeInactive=true", headers: { "x-admin": "yes" } });
   assert.deepEqual(tagsAll.json().items, ["Keskuskirkko", "Nuoret", "Tuleva"]);
 
   // PATCH without tags preserves existing tags
@@ -300,4 +301,42 @@ test("openDatabase safely migrates legacy leaflets table without tags column", (
   const row = migrated.prepare("SELECT tags FROM leaflets WHERE id = 'legacy-1'").get();
   assert.equal(row.tags, "[]");
   migrated.close();
+});
+
+test("inactive leaflets and tags need an admin session when no bearer verifier is set (403 otherwise)", async () => {
+  const { app } = await makeTestApp({ resolveAdmin: (r) => r.headers["x-admin"] === "yes" });
+  const created = await app.inject({ method: "POST", url: "/api/v1/leaflets", payload: { title: "Piilo", tags: ["Nuoret"], isActive: false } });
+  assert.equal(created.statusCode, 201);
+
+  for (const url of ["/api/v1/leaflets?includeInactive=true", "/api/v1/leaflets/tags?includeInactive=true"]) {
+    const anonymous = await app.inject({ method: "GET", url });
+    assert.equal(anonymous.statusCode, 403, url);
+    assert.equal(anonymous.json().error, "admin sign-in required");
+    const admin = await app.inject({ method: "GET", url, headers: { "x-admin": "yes" } });
+    assert.equal(admin.statusCode, 200, url);
+  }
+  // Active-only listings stay public.
+  assert.equal((await app.inject({ method: "GET", url: "/api/v1/leaflets" })).statusCode, 200);
+  assert.equal((await app.inject({ method: "GET", url: "/api/v1/leaflets/tags" })).statusCode, 200);
+});
+
+test("without an admin resolver, inactive leaflets and tags are refused too", async () => {
+  const { app } = await makeTestApp();
+  assert.equal((await app.inject({ method: "GET", url: "/api/v1/leaflets?includeInactive=true" })).statusCode, 403);
+  assert.equal((await app.inject({ method: "GET", url: "/api/v1/leaflets/tags?includeInactive=true" })).statusCode, 403);
+});
+
+test("with a bearer verifier, includeInactive uses the bearer check as before", async () => {
+  let calls = 0;
+  const verifyBearer = async () => {
+    calls += 1;
+    throw new HttpError(401, "missing bearer token");
+  };
+  const { app } = await makeTestApp({ verifyBearer, resolveAdmin: () => true });
+  assert.equal((await app.inject({ method: "GET", url: "/api/v1/leaflets?includeInactive=true" })).statusCode, 401);
+  assert.equal((await app.inject({ method: "GET", url: "/api/v1/leaflets/tags?includeInactive=true" })).statusCode, 401);
+  assert.equal(calls, 2, "the verifier decides, even when the admin resolver would say yes");
+
+  const open = await makeTestApp({ verifyBearer: async () => {} });
+  assert.equal((await open.app.inject({ method: "GET", url: "/api/v1/leaflets?includeInactive=true" })).statusCode, 200);
 });

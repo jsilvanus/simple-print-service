@@ -14,6 +14,8 @@ const port = Number(process.env.SIPSI_PORT ?? 3000);
 const host = process.env.SIPSI_HOST ?? "127.0.0.1";
 const maxPdfBytes = Number(process.env.SIPSI_MAX_PDF_BYTES ?? DEFAULT_MAX_PDF_BYTES);
 const linkSecret = process.env.SIPSI_LINK_SECRET || null;
+// Print vouchers are off without this (the redeem route answers 404).
+const voucherSecret = process.env.SIPSI_VOUCHER_SECRET || null;
 
 mkdirSync(dataDir, { recursive: true });
 const db = openDatabase(process.env.SIPSI_DATABASE ?? join(dataDir, "sipsi.sqlite"));
@@ -37,6 +39,7 @@ const app = await buildApp({
   pdfRenderer,
   maxPdfBytes,
   linkSecret,
+  voucherSecret,
   logger: true,
   resolveAdmin: admin?.resolveAdmin,
   adminAuth: admin?.adminAuth ?? null,

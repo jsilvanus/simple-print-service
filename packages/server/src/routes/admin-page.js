@@ -140,6 +140,63 @@ const PAGE = `<!doctype html>
     <div id="supplies-status" class="status" role="status" aria-live="polite"></div>
     <div id="supplies"></div>
   </section>
+  <section aria-labelledby="vouchers-heading">
+    <h2 id="vouchers-heading" tabindex="-1">Kuponit</h2>
+    <p class="muted">Kuponki antaa oikeuden vapaaseen tulostukseen. Koodi ja PIN-koodi näytetään vain kerran, kun kuponki luodaan. Tarkoitus on vapaa teksti; älä kirjoita siihen henkilötietoja.</p>
+
+    <form id="voucher-create" aria-labelledby="voucher-create-heading">
+      <h3 id="voucher-create-heading" style="font-size: 1rem; margin: 0 0 8px;">Uusi kuponki</h3>
+      <div class="field">
+        <label for="vo-sheets">Arkkeja</label><br>
+        <input id="vo-sheets" name="sheets" type="number" min="1" max="500" value="50" required>
+      </div>
+      <div class="field">
+        <label for="vo-days">Voimassa päivää</label><br>
+        <input id="vo-days" name="expiresInDays" type="number" min="1" max="365" value="30" required>
+      </div>
+      <div class="field">
+        <label for="vo-purpose">Tarkoitus (valinnainen)</label><br>
+        <input id="vo-purpose" name="purpose" type="text" maxlength="200" autocomplete="off">
+      </div>
+      <button type="submit">Luo kuponki</button>
+    </form>
+    <div id="voucher-created" role="status" aria-live="polite"></div>
+    <div id="voucher-status" class="status" role="status" aria-live="polite"></div>
+    <div class="wide">
+      <table>
+        <caption class="muted" style="text-align: left;">Kupongit, uusin ensin</caption>
+        <thead><tr>
+          <th scope="col">Koodi</th>
+          <th scope="col">Tila</th>
+          <th scope="col">Arkkeja käytetty</th>
+          <th scope="col">Arkkeja jäljellä</th>
+          <th scope="col">Voimassa asti (UTC)</th>
+          <th scope="col">Tarkoitus</th>
+          <th scope="col"><span class="muted">Toiminnot</span></th>
+        </tr></thead>
+        <tbody id="vouchers"></tbody>
+      </table>
+    </div>
+
+    <section id="voucher-audit-box" aria-labelledby="voucher-audit-heading" hidden>
+      <h3 id="voucher-audit-heading" tabindex="-1" style="font-size: 1rem;">Kupongin loki: <span id="voucher-audit-title"></span></h3>
+      <div class="wide">
+        <table>
+          <caption class="muted" style="text-align: left;">Tapahtumat, uusin ensin. Aika on UTC.</caption>
+          <thead><tr>
+            <th scope="col">Aika (UTC)</th>
+            <th scope="col">Tapahtuma</th>
+            <th scope="col">Arkkeja</th>
+            <th scope="col">Tulostustyö</th>
+            <th scope="col">Tulostaja</th>
+            <th scope="col">Syy</th>
+          </tr></thead>
+          <tbody id="voucher-audit"></tbody>
+        </table>
+      </div>
+      <button type="button" id="voucher-audit-close" class="secondary">Sulje loki</button>
+    </section>
+  </section>
 </main>
 <script>
 (() => {
@@ -598,10 +655,140 @@ const PAGE = `<!doctype html>
 
   $("supplies-refresh").addEventListener("click", loadSupplies);
 
+  /* ---- Kupongit ---- */
+  const VAPI = "/api/v1/admin/vouchers";
+  const VOUCHER_STATES = { active: "voimassa", used: "käytetty loppuun", expired: "vanhentunut", revoked: "peruttu" };
+  const VOUCHER_EVENTS = { issue: "luotu", redeem: "lunastettu", use: "käytetty", revoke: "peruttu", reject: "hylätty" };
+  const VOUCHER_REASONS = {
+    locked: "liian monta yritystä",
+    "unknown-code": "tuntematon koodi",
+    "wrong-pin": "väärä PIN-koodi",
+    revoked: "peruttu",
+    expired: "vanhentunut",
+    "used-up": "arkit käytetty",
+  };
+  let auditVoucher = null;
+
+  function sayVouchers(text) { $("voucher-status").textContent = text; }
+
+  function voucherRow(voucher) {
+    const tr = document.createElement("tr");
+    tr.appendChild(cell(voucher.code));
+    tr.appendChild(cell(VOUCHER_STATES[voucher.state] || voucher.state));
+    tr.appendChild(cell(voucher.sheetsUsed + " / " + voucher.sheetsTotal));
+    tr.appendChild(cell(String(voucher.sheetsLeft)));
+    tr.appendChild(cell(fmtStamp(voucher.expiresAt)));
+    tr.appendChild(cell(voucher.purpose || "–"));
+    const actions = document.createElement("td");
+    actions.className = "actions";
+    const log = button("Loki", "Näytä kupongin loki: " + voucher.code, () => showAudit(voucher), "secondary");
+    log.dataset.key = voucher.id + ":audit";
+    actions.appendChild(log);
+    if (voucher.state !== "revoked") {
+      const revoke = button("Peru", "Peru kuponki " + voucher.code, () => revokeVoucher(voucher), "danger");
+      revoke.dataset.key = voucher.id + ":revoke";
+      actions.appendChild(revoke);
+    }
+    tr.appendChild(actions);
+    return tr;
+  }
+
+  async function loadVouchers() {
+    try {
+      const { items } = await call(VAPI);
+      const tbody = $("vouchers");
+      tbody.textContent = "";
+      items.forEach((voucher) => tbody.appendChild(voucherRow(voucher)));
+      sayVouchers(items.length ? "" : "Ei kuponkeja vielä.");
+    } catch (error) {
+      sayVouchers("Kuponkien haku epäonnistui: " + error.message);
+    }
+  }
+
+  /** Shows the code and PIN once, as text; they are not kept anywhere else on the page. */
+  function showIssued(code, pin) {
+    const box = $("voucher-created");
+    box.textContent = "";
+    const heading = document.createElement("p");
+    heading.textContent = "Kuponki luotu. Anna koodi ja PIN-koodi oikeutetulle nyt, niitä ei näytetä enää.";
+    const codeBox = document.createElement("div");
+    codeBox.className = "token";
+    codeBox.textContent = "Koodi: " + code;
+    const pinBox = document.createElement("div");
+    pinBox.className = "token";
+    pinBox.textContent = "PIN-koodi: " + pin;
+    box.append(heading, codeBox, pinBox);
+  }
+
+  $("voucher-create").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const purpose = $("vo-purpose").value.trim();
+    const payload = {
+      sheets: Number($("vo-sheets").value),
+      expiresInDays: Number($("vo-days").value),
+      purpose: purpose || null,
+    };
+    try {
+      const { voucher, code, pin } = await call(VAPI, { method: "POST", body: JSON.stringify(payload) });
+      showIssued(code, pin);
+      $("voucher-create").reset();
+      sayVouchers("Kuponki luotu: " + voucher.sheetsTotal + " arkkia.");
+      await loadVouchers();
+    } catch (error) {
+      sayVouchers("Luonti epäonnistui: " + error.message);
+    }
+  });
+
+  async function revokeVoucher(voucher) {
+    if (!window.confirm("Peruutetaanko kuponki " + voucher.code + "? Sitä ei voi enää käyttää.")) return;
+    try {
+      await call(VAPI + "/" + encodeURIComponent(voucher.id) + "/revoke", { method: "POST" });
+      sayVouchers("Kuponki peruttu: " + voucher.code);
+      await loadVouchers();
+      if (auditVoucher && auditVoucher.id === voucher.id) await showAudit(voucher);
+    } catch (error) {
+      sayVouchers("Perumisen epäonnistui: " + error.message);
+    }
+  }
+
+  function auditRow(entry) {
+    const tr = document.createElement("tr");
+    tr.appendChild(cell(fmtStamp(entry.at)));
+    tr.appendChild(cell(VOUCHER_EVENTS[entry.event] || entry.event));
+    tr.appendChild(cell(entry.sheets != null ? String(entry.sheets) : "–"));
+    tr.appendChild(cell(entry.jobId || "–"));
+    tr.appendChild(cell(entry.deviceScope ? scopeLabel(entry.deviceScope) : "–"));
+    tr.appendChild(cell(entry.reason ? VOUCHER_REASONS[entry.reason] || entry.reason : "–"));
+    return tr;
+  }
+
+  async function showAudit(voucher) {
+    auditVoucher = voucher;
+    $("voucher-audit-box").hidden = false;
+    $("voucher-audit-title").textContent = voucher.code;
+    const tbody = $("voucher-audit");
+    tbody.textContent = "";
+    try {
+      const { items } = await call(VAPI + "/audit?voucherId=" + encodeURIComponent(voucher.id));
+      items.forEach((entry) => tbody.appendChild(auditRow(entry)));
+      sayVouchers(items.length ? "Lokissa " + items.length + " merkintää." : "Lokissa ei vielä merkintöjä.");
+    } catch (error) {
+      sayVouchers("Lokin haku epäonnistui: " + error.message);
+    }
+    $("voucher-audit-heading").focus();
+  }
+
+  $("voucher-audit-close").addEventListener("click", () => {
+    $("voucher-audit-box").hidden = true;
+    auditVoucher = null;
+    $("vouchers").querySelector("button[data-key$=':audit']")?.focus();
+  });
+
   load();
   loadLeaflets();
   loadJobs(false);
   loadSupplies();
+  loadVouchers();
 })();
 </script>
 </body>

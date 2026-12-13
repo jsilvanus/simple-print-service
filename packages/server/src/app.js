@@ -16,6 +16,9 @@ import { registerAdminLeafletRoutes } from "./routes/admin-leaflets.js";
 import { registerAdminPage } from "./routes/admin-page.js";
 import { registerAdminAuthRoutes } from "./routes/admin-auth.js";
 import { registerAdminJobRoutes } from "./routes/admin-jobs.js";
+import { createVoucherStore } from "./vouchers.js";
+import { registerVoucherRoutes } from "./routes/vouchers.js";
+import { registerAdminVoucherRoutes } from "./routes/admin-vouchers.js";
 
 export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
 
@@ -34,6 +37,8 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
  * @param {{ auth: object, secure: boolean, basePath?: string, log?: (m: string) => void } | null} [options.adminAuth]
  *   Tunnus sign-in routes (/admin/login, /api/auth/callback, /admin/logout). Null: none registered.
  * @param {string | null} [options.linkSecret] HMAC key for signed leaflet links (SIPSI_LINK_SECRET). Null disables them.
+ * @param {string | null} [options.voucherSecret] HMAC key for voucher tokens (SIPSI_VOUCHER_SECRET). Null turns
+ *   the voucher redeem route off (404).
  */
 export async function buildApp({
   db,
@@ -43,6 +48,7 @@ export async function buildApp({
   resolveScope = () => null,
   limits = {},
   linkSecret = null,
+  voucherSecret = null,
   resolveAdmin = () => false,
   adminAuth = null,
   verifyBearer = null,
@@ -73,7 +79,7 @@ export async function buildApp({
     if (!request.url.startsWith("/api/v1/")) return;
     reply.header("Access-Control-Allow-Origin", "*");
     reply.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept");
+    reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-Voucher-Token");
     if (request.method === "OPTIONS") {
       return reply.code(204).send();
     }
@@ -82,8 +88,12 @@ export async function buildApp({
   app.get("/api/v1/health", async () => ({ status: "ok" }));
   app.get("/api/v1/openapi.json", async () => openapiDocument);
 
+  // Before any route, so that every request's X-Voucher-Token is read (request.voucher).
+  const vouchers = createVoucherStore({ db });
+  registerVoucherRoutes(app, { vouchers, voucherSecret });
+
   const store = createLeafletStore({ db, storage, pdfRenderer });
-  registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer });
+  registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer, resolveAdmin });
 
   const quota = createQuota(db, { ...DEFAULT_LIMITS, ...limits });
   const devices = createDeviceStore({ db });
@@ -93,6 +103,7 @@ export async function buildApp({
     db,
     quota,
     leaflets: store,
+    vouchers,
     onCreated: () => hub?.dispatch(),
     isDispatched: (id) => hub?.isSent(id) ?? false,
   });
@@ -104,9 +115,10 @@ export async function buildApp({
   registerAdminDeviceRoutes(app, { devices, resolveAdmin });
   registerAdminLeafletRoutes(app, { store, maxPdfBytes, resolveAdmin });
   registerAdminJobRoutes(app, { jobs, devices, resolveAdmin, isConnected: (id) => hub.isConnected(id) });
+  registerAdminVoucherRoutes(app, { vouchers, resolveAdmin });
   if (adminAuth) registerAdminAuthRoutes(app, adminAuth);
   registerAdminPage(app);
-  app.decorate("sipsi", { devices, jobs, hub });
+  app.decorate("sipsi", { devices, jobs, hub, vouchers });
 
   return app;
 }

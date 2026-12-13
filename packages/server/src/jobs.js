@@ -40,11 +40,18 @@ export function toAdminJobDto(row) {
 /**
  * Print jobs. A job is created QUEUED; the agent (task 4) claims it and reports the result.
  * Quota is checked when the job is created, and the sheets are counted from then on.
- * @param {{ db: import("node:sqlite").DatabaseSync, quota: ReturnType<import("./quota.js").createQuota>, leaflets: { has: (id: string) => boolean } }} deps
+ * A job made under a voucher (options.voucherId) is paid from the voucher instead of the
+ * per-scope limit; it still counts against the global hourly cap.
+ * @param {{
+ *   db: import("node:sqlite").DatabaseSync,
+ *   quota: ReturnType<import("./quota.js").createQuota>,
+ *   leaflets: { has: (id: string) => boolean },
+ *   vouchers?: ReturnType<import("./vouchers.js").createVoucherStore> | null,
+ * }} deps
  */
-export function createJobStore({ db, quota, leaflets, onCreated = () => {}, isDispatched = () => false }) {
+export function createJobStore({ db, quota, leaflets, vouchers = null, onCreated = () => {}, isDispatched = () => false }) {
   const insert = db.prepare(
-    "INSERT INTO print_jobs (id, leaflet_id, scope, copies, color, sheets, status, error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', NULL, ?, ?)",
+    "INSERT INTO print_jobs (id, leaflet_id, scope, copies, color, sheets, status, error, created_at, updated_at, voucher_id) VALUES (?, ?, ?, ?, ?, ?, 'QUEUED', NULL, ?, ?, ?)",
   );
   const selectOne = db.prepare("SELECT * FROM print_jobs WHERE id = ?");
   const selectForScope = db.prepare("SELECT * FROM print_jobs WHERE scope = ? ORDER BY created_at DESC, id LIMIT 100");
@@ -63,8 +70,9 @@ export function createJobStore({ db, quota, leaflets, onCreated = () => {}, isDi
     /**
      * @param {string} scope Who prints ("phone:..." or "device:...").
      * @param {unknown} body {leafletId, copies?, color?}
+     * @param {{ voucherId?: string | null }} [options] set when the request carries a valid voucher token
      */
-    create(scope, body) {
+    create(scope, body, { voucherId = null } = {}) {
       const input = body ?? {};
       if (typeof input.leafletId !== "string" || !leaflets.has(input.leafletId)) {
         throw new HttpError(400, "leafletId must name an existing leaflet with a PDF");
@@ -80,7 +88,8 @@ export function createJobStore({ db, quota, leaflets, onCreated = () => {}, isDi
       if (typeof color !== "boolean") throw new HttpError(400, "color must be true or false");
       // One sheet per copy for now; duplex and page counts come with the generators (task 9).
       const sheets = copies;
-      const verdict = quota.check({ scope, sheets });
+      if (voucherId && !vouchers) throw new HttpError(403, "vouchers are not enabled");
+      const verdict = voucherId ? quota.checkGlobal({ sheets }) : quota.check({ scope, sheets });
       if (!verdict.ok) {
         const message =
           verdict.reason === "global"
@@ -92,7 +101,16 @@ export function createJobStore({ db, quota, leaflets, onCreated = () => {}, isDi
       }
       const id = randomUUID();
       const stamp = now();
-      insert.run(id, input.leafletId, scope, copies, color ? 1 : 0, sheets, stamp, stamp);
+      // The voucher spend and the job row commit together, or neither does.
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        if (voucherId) vouchers.consume(voucherId, sheets, id, scope);
+        insert.run(id, input.leafletId, scope, copies, color ? 1 : 0, sheets, stamp, stamp, voucherId);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
       onCreated();
       return toJobDto(selectOne.get(id));
     },
