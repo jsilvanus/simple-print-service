@@ -19,6 +19,10 @@ const maxPdfBytes = Number(process.env.SIPSI_MAX_PDF_BYTES ?? DEFAULT_MAX_PDF_BY
 const linkSecret = process.env.SIPSI_LINK_SECRET || null;
 // Print vouchers are off without this (the redeem route answers 404).
 const voucherSecret = process.env.SIPSI_VOUCHER_SECRET || null;
+// PDF upload for voucher holders (docs/VOUCHERS.md). Off unless SIPSI_PHONE_PDF_UPLOAD=on; needs the voucher secret.
+const phonePdfUpload = process.env.SIPSI_PHONE_PDF_UPLOAD === "on";
+const maxVoucherPdfBytes = wholeEnv("SIPSI_MAX_VOUCHER_PDF_BYTES", 10 * 1024 * 1024);
+const maxVoucherPdfPages = wholeEnv("SIPSI_MAX_VOUCHER_PDF_PAGES", 20);
 // Signs the phone session cookie (and the admin session). Without it phones cannot print.
 const sessionSecret = process.env.SIPSI_SESSION_SECRET || null;
 // Public base URL: the sticker URL is <SIPSI_PUBLIC_URL>/p/<token>. https makes the phone cookie Secure.
@@ -30,6 +34,14 @@ const rateLimitPerMinute = Number(process.env.SIPSI_RATE_LIMIT_PER_MINUTE ?? 60)
 const trustProxy = process.env.SIPSI_TRUST_PROXY === "1";
 if (!sessionSecret) {
   console.warn("[sipsi] SIPSI_SESSION_SECRET is not set: phone sessions are off and phones cannot print.");
+}
+
+/** A whole number of at least 1 from the environment, or the default when unset. */
+function wholeEnv(name, fallback) {
+  const text = process.env[name];
+  if (text === undefined || text === "") return fallback;
+  if (!/^\d+$/.test(text) || Number(text) < 1) throw new Error(`${name} must be a whole number of at least 1`);
+  return Number(text);
 }
 
 mkdirSync(dataDir, { recursive: true });
@@ -73,6 +85,9 @@ const app = await buildApp({
   maxPdfBytes,
   linkSecret,
   voucherSecret,
+  phonePdfUpload,
+  maxVoucherPdfBytes,
+  maxVoucherPdfPages,
   sessionSecret,
   publicUrl,
   secureCookies,
@@ -89,6 +104,13 @@ const app = await buildApp({
 await app.listen({ port, host });
 const generatorsRunning = app.sipsi.generators.start(generatorIntervalMin);
 if (generatorsRunning) console.log(`[sipsi] generators run every ${generatorIntervalMin} min`);
+
+// Voucher uploads older than a day (and printed) are removed. Once at start-up, then hourly.
+const purgeUploads = () =>
+  app.sipsi.uploads.purge().catch((error) => console.warn(`[sipsi] voucher upload purge failed: ${error.message}`));
+void purgeUploads();
+const purgeTimer = setInterval(purgeUploads, 60 * 60 * 1000);
+purgeTimer.unref?.();
 
 let discovery = null;
 if (
@@ -112,6 +134,7 @@ if (
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
     app.sipsi.generators.stop();
+    clearInterval(purgeTimer);
     void Promise.resolve(discovery?.stop())
       .then(() => db.close())
       .catch((error) => console.error(`[sipsi] shutdown: ${error.message}`))

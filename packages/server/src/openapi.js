@@ -41,7 +41,8 @@ export const openapiDocument = {
     },
     "/api/v1/admin/leaflets": {
       get: {
-        summary: "List all leaflets, inactive ones included (admin)",
+        summary: "List all leaflets, inactive ones included (admin). Hidden voucher uploads only with includeVoucherUploads=true",
+        parameters: [{ name: "includeVoucherUploads", in: "query", required: false, schema: { type: "string", enum: ["true", "false"] } }],
         responses: {
           200: { description: "Leaflets in display order", content: { "application/json": { schema: { $ref: "#/components/schemas/LeafletList" } } } },
           403: { $ref: "#/components/responses/Error" },
@@ -166,6 +167,39 @@ export const openapiDocument = {
           400: { $ref: "#/components/responses/Error" },
           401: { $ref: "#/components/responses/Error" },
           404: { $ref: "#/components/responses/Error" },
+          429: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/vouchers/config": {
+      get: {
+        summary: "Which voucher features are on: redeem (codes) and upload (PDF from a voucher). Public",
+        responses: {
+          200: { description: "Switches", content: { "application/json": { schema: { $ref: "#/components/schemas/VoucherConfig" } } } },
+        },
+      },
+    },
+    "/api/v1/vouchers/print": {
+      post: {
+        summary: "Upload a PDF and queue it to print, paid from the voucher's sheets (404 unless SIPSI_PHONE_PDF_UPLOAD=on)",
+        description:
+          "Needs a phone session or device token, and a valid X-Voucher-Token. The PDF is stored as a hidden leaflet (kept 24 h after its job is finished). Sheets are pages times copies, one-sided. The filename is not stored. Limits: SIPSI_MAX_VOUCHER_PDF_BYTES (default 10 MB, and never above SIPSI_MAX_PDF_BYTES) and SIPSI_MAX_VOUCHER_PDF_PAGES (default 20).",
+        parameters: [
+          { name: "X-Voucher-Token", in: "header", required: true, schema: { type: "string" } },
+          { name: "copies", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 10, default: 1 } },
+          { name: "color", in: "query", required: false, schema: { type: "boolean", default: true } },
+        ],
+        requestBody: {
+          required: true,
+          content: { "multipart/form-data": { schema: { type: "object", properties: { file: { type: "string", format: "binary" } }, required: ["file"] } } },
+        },
+        responses: {
+          201: { description: "Queued", content: { "application/json": { schema: { $ref: "#/components/schemas/Job" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          401: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+          413: { $ref: "#/components/responses/Error" },
           429: { $ref: "#/components/responses/Error" },
         },
       },
@@ -722,6 +756,14 @@ export const openapiDocument = {
           token: { type: "string", description: "Send as X-Voucher-Token. Valid for 15 minutes." },
           expiresAt: { type: "string" },
           sheetsLeft: { type: "integer" },
+        },
+      },
+      VoucherConfig: {
+        type: "object",
+        required: ["redeem", "upload"],
+        properties: {
+          redeem: { type: "boolean", description: "Codes can be redeemed (SIPSI_VOUCHER_SECRET is set)" },
+          upload: { type: "boolean", description: "Vouchers can upload a PDF (also SIPSI_PHONE_PDF_UPLOAD=on)" },
         },
       },
       VoucherAuditEntry: {

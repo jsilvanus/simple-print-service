@@ -50,6 +50,9 @@ Past that, 429 with `Retry-After`. The counter is in memory, per process. Behind
 - Print dialog: copies 1 to 10, colour yes or no, the job status (polled from `GET /api/v1/jobs/:id`).
 - Vouchers (only when `SIPSI_VOUCHER_SECRET` is set): code and PIN go to `POST /api/v1/vouchers/redeem`;
   the token is kept in `sessionStorage` and sent as `X-Voucher-Token` on print jobs.
+- "Tulosta oma PDF" (only with a voucher in use and `SIPSI_PHONE_PDF_UPLOAD=on`): a PDF from the phone,
+  see [VOUCHERS.md](VOUCHERS.md#upload-pdf-from-the-phone). The section is hidden until `GET /api/v1/vouchers/config`
+  says upload is on and a token is held.
 - Tablet kiosk: the same page at `?kiosk=1` resets to the first leaflet after 60 s without interaction.
 - The PDF download uses a signed link of five minutes (`GET /api/v1/phone/leaflets/:id/download-link`) when
   `SIPSI_LINK_SECRET` is set, else the plain PDF endpoint.

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { HttpError } from "./errors.js";
 
-const MAX_COPIES = 10;
+export const MAX_COPIES = 10;
 const STATUSES = ["QUEUED", "PRINTING", "DONE", "FAILED", "CANCELLED"];
 const ADMIN_PAGE_DEFAULT = 50;
 const ADMIN_PAGE_MAX = 200;
@@ -62,7 +62,11 @@ function quotaError(verdict) {
  * @param {{
  *   db: import("./db.js").Database,
  *   quota: ReturnType<import("./quota.js").createQuota>,
- *   leaflets: { has: (id: string) => Promise<boolean>, isActive?: (id: string) => Promise<boolean> },
+ *   leaflets: {
+ *     has: (id: string) => Promise<boolean>,
+ *     isActive?: (id: string) => Promise<boolean>,
+ *     isVoucherUpload?: (id: string) => Promise<boolean>,
+ *   },
  *   vouchers?: ReturnType<import("./vouchers.js").createVoucherStore> | null,
  *   onCreated?: () => unknown,
  *   isDispatched?: (id: string) => boolean,
@@ -88,14 +92,21 @@ export function createJobStore({ db, quota, leaflets, vouchers = null, onCreated
     /**
      * @param {string} scope Who prints ("phone:..." or "device:...").
      * @param {unknown} body {leafletId, copies?, color?}
-     * @param {{ voucherId?: string | null }} [options] set when the request carries a valid voucher token
+     * @param {{ voucherId?: string | null, upload?: { sheets: number } | null }} [options]
+     *   voucherId: set when the request carries a valid voucher token.
+     *   upload: internal only (never set from a request). The leaflet is a hidden voucher upload, which is
+     *   inactive by design, so the active check is skipped; its sheet count (pages x copies) is given here.
      */
-    async create(scope, body, { voucherId = null } = {}) {
+    async create(scope, body, { voucherId = null, upload = null } = {}) {
       const input = body ?? {};
       if (typeof input.leafletId !== "string" || !(await leaflets.has(input.leafletId))) {
         throw new HttpError(400, "leafletId must name an existing leaflet with a PDF");
       }
-      if (typeof leaflets.isActive === "function" && !(await leaflets.isActive(input.leafletId))) {
+      if (upload) {
+        if (!voucherId || typeof leaflets.isVoucherUpload !== "function" || !(await leaflets.isVoucherUpload(input.leafletId))) {
+          throw new HttpError(400, "leafletId must name a voucher upload");
+        }
+      } else if (typeof leaflets.isActive === "function" && !(await leaflets.isActive(input.leafletId))) {
         throw new HttpError(400, "leaflet is not currently active");
       }
       const copies = input.copies ?? 1;
@@ -104,8 +115,9 @@ export function createJobStore({ db, quota, leaflets, vouchers = null, onCreated
       }
       const color = input.color ?? true;
       if (typeof color !== "boolean") throw new HttpError(400, "color must be true or false");
-      // One sheet per copy for now; duplex and page counts come with the generators (task 9).
-      const sheets = copies;
+      // One sheet per copy for catalogue leaflets; duplex and page counts come with the generators (task 9).
+      // A voucher upload counts its pages times its copies (the caller computes it).
+      const sheets = upload ? upload.sheets : copies;
       if (voucherId && !vouchers) throw new HttpError(403, "vouchers are not enabled");
 
       const id = randomUUID();

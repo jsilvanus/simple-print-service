@@ -58,13 +58,21 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = 
     };
   });
 
+  /** Voucher uploads are read only through the signed link (the agent and the phone's download), never here. */
+  async function refuseUpload(id) {
+    if (await store.isVoucherUpload(id)) throw new HttpError(404, "leaflet not found");
+  }
+
   app.post("/api/v1/leaflets", async (request, reply) => {
     await requireAuth(request);
     const leaflet = await store.create(request.body);
     return reply.code(201).send(leaflet);
   });
 
-  app.get("/api/v1/leaflets/:id", async (request) => store.get(request.params.id));
+  app.get("/api/v1/leaflets/:id", async (request) => {
+    await refuseUpload(request.params.id);
+    return store.get(request.params.id);
+  });
 
   app.patch("/api/v1/leaflets/:id", async (request) => {
     await requireAuth(request);
@@ -84,6 +92,7 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = 
   });
 
   app.get("/api/v1/leaflets/:id/pdf", async (request, reply) => {
+    await refuseUpload(request.params.id);
     const data = await store.getPdf(request.params.id);
     return reply
       .header("Content-Type", "application/pdf")
@@ -93,11 +102,13 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = 
   });
 
   app.get("/api/v1/leaflets/:id/thumbnail", async (request, reply) => {
+    await refuseUpload(request.params.id);
     const data = await store.getThumbnail(request.params.id);
     return reply.header("Content-Type", "image/png").header("Content-Length", data.length).send(data);
   });
 
   app.get("/api/v1/leaflets/:id/pages/:page/image", async (request, reply) => {
+    await refuseUpload(request.params.id);
     const page = Number(request.params.page);
     const data = await store.getPageImage(request.params.id, page);
     return reply.header("Content-Type", "image/png").header("Content-Length", data.length).send(data);

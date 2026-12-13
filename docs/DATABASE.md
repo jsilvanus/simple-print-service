@@ -87,6 +87,9 @@ in the repository.
 | `SIPSI_TRUST_PROXY` | behind a proxy | `1` takes the client address from `X-Forwarded-For`. |
 | `SIPSI_LINK_SECRET` | print jobs | Signs the PDF links the agents and fleet workers fetch. Without it no job can be sent. Secret. |
 | `SIPSI_VOUCHER_SECRET` | vouchers | Signs voucher tokens. Without it the redeem route answers 404. Secret. |
+| `SIPSI_PHONE_PDF_UPLOAD` | no | `on` lets a voucher holder upload a PDF (default off, the route answers 404). Needs `SIPSI_VOUCHER_SECRET`. |
+| `SIPSI_MAX_VOUCHER_PDF_BYTES` | no | Largest voucher upload, default 10 MB. The multipart limit (`SIPSI_MAX_PDF_BYTES`) still applies above it. |
+| `SIPSI_MAX_VOUCHER_PDF_PAGES` | no | Most pages in a voucher upload, default 20. |
 | `SIPSI_MAX_PDF_BYTES` | no | Largest PDF accepted, default 20 MB. |
 | `SIPSI_DISCOVERY_SERVICE_ID`, `SIPSI_DISCOVERY_SERVICE_NAME`, `SIPSI_DISCOVERY_VENUE` | no | Service registration in Tunnus discovery (defaults `sipsi`, `Esitteiden itsetulostus (Sipsi)` and `parish-wide`). |
 | `WORK_BACKEND` | no | `local` (default, needs poppler) or `fleet`. |

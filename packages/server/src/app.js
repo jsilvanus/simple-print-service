@@ -22,7 +22,8 @@ import { registerAdminPage } from "./routes/admin-page.js";
 import { registerAdminAuthRoutes } from "./routes/admin-auth.js";
 import { registerAdminJobRoutes } from "./routes/admin-jobs.js";
 import { createVoucherStore } from "./vouchers.js";
-import { registerVoucherRoutes } from "./routes/vouchers.js";
+import { registerVoucherRoutes, registerVoucherUploadRoutes } from "./routes/vouchers.js";
+import { createVoucherUploads, DEFAULT_MAX_VOUCHER_PDF_BYTES, DEFAULT_MAX_VOUCHER_PDF_PAGES } from "./voucher-upload.js";
 import { registerAdminVoucherRoutes } from "./routes/admin-vouchers.js";
 import { createGenerators } from "./generators/index.js";
 import { registerAdminGeneratorRoutes } from "./routes/admin-generators.js";
@@ -54,6 +55,9 @@ export const DEFAULT_MAX_PDF_BYTES = 20 * 1024 * 1024;
  * @param {string | null} [options.linkSecret] HMAC key for signed leaflet links (SIPSI_LINK_SECRET). Null disables them.
  * @param {string | null} [options.voucherSecret] HMAC key for voucher tokens (SIPSI_VOUCHER_SECRET). Null turns
  *   the voucher redeem route off (404).
+ * @param {boolean} [options.phonePdfUpload] SIPSI_PHONE_PDF_UPLOAD=on: vouchers may upload a PDF (needs voucherSecret).
+ * @param {number} [options.maxVoucherPdfBytes] SIPSI_MAX_VOUCHER_PDF_BYTES (default 10 MB).
+ * @param {number} [options.maxVoucherPdfPages] SIPSI_MAX_VOUCHER_PDF_PAGES (default 20).
  * @param {{ annoUrl?: string | null, annoToken?: string }} [options.generatorSources] church-year source
  *   (SIPSI_ANNO_URL, SIPSI_ANNO_TOKEN). The event list reads its own URL from its generator config.
  * @param {typeof fetch} [options.generatorFetch] fetch used by the generators (tests pass a fake source)
@@ -67,6 +71,9 @@ export async function buildApp({
   limits = {},
   linkSecret = null,
   voucherSecret = null,
+  phonePdfUpload = false,
+  maxVoucherPdfBytes = DEFAULT_MAX_VOUCHER_PDF_BYTES,
+  maxVoucherPdfPages = DEFAULT_MAX_VOUCHER_PDF_PAGES,
   generatorSources = {},
   generatorFetch = fetch,
   generatorLog = () => {},
@@ -103,7 +110,9 @@ export async function buildApp({
   // Rate limit for the public entry points: the sticker page (/p/*) and job creation. Per client IP.
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0];
-    const limited = path.startsWith("/p/") || (request.method === "POST" && path === "/api/v1/jobs");
+    const limited =
+      path.startsWith("/p/") ||
+      (request.method === "POST" && (path === "/api/v1/jobs" || path === "/api/v1/vouchers/print"));
     if (!limited) return;
     const verdict = limiter.hit(request.ip);
     if (!verdict.ok) {
@@ -166,12 +175,36 @@ export async function buildApp({
   });
   hub = createAgentHub({ jobs, devices, linkSecret, log: (m) => app.log.info(m) });
   registerJobRoutes(app, { jobs, resolveScope });
+  // Always built: the purge also clears uploads made while the feature was on. Routes need the switch too.
+  const uploads = createVoucherUploads({
+    db,
+    store,
+    storage,
+    vouchers,
+    jobs,
+    maxBytes: maxVoucherPdfBytes,
+    maxPages: maxVoucherPdfPages,
+    log: (m) => app.log.warn(m),
+  });
+  registerVoucherUploadRoutes(app, {
+    uploads: phonePdfUpload && voucherSecret !== null ? uploads : null,
+    voucherSecret,
+    resolveScope,
+  });
   const scopeOf = async (request) => {
     const scope = await resolveScope(request);
     if (!scope) throw new HttpError(401, "sign in with a phone session or a device token");
     return scope;
   };
-  registerPhoneRoutes(app, { stickers, sessions, scopeOf, store, linkSecret, voucherEnabled: voucherSecret !== null });
+  registerPhoneRoutes(app, {
+    stickers,
+    sessions,
+    scopeOf,
+    store,
+    linkSecret,
+    voucherEnabled: voucherSecret !== null,
+    uploadEnabled: phonePdfUpload && voucherSecret !== null,
+  });
   registerAdminSettingsRoutes(app, { stickers, settings, publicUrl, resolveAdmin });
   registerSignedRoutes(app, { store, secret: linkSecret });
 
@@ -183,7 +216,7 @@ export async function buildApp({
   registerAdminGeneratorRoutes(app, { generators, resolveAdmin });
   if (adminAuth) registerAdminAuthRoutes(app, adminAuth);
   registerAdminPage(app);
-  app.decorate("sipsi", { devices, jobs, hub, vouchers, settings, stickers, generators });
+  app.decorate("sipsi", { devices, jobs, hub, vouchers, settings, stickers, generators, uploads });
 
   return app;
 }
