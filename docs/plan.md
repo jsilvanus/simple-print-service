@@ -95,6 +95,6 @@ For people who need to print outside the catalogue (for example low-income membe
 ## Open
 
 - Printer model: Canon i-SENSYS LBP673Cdw II is the leading choice (A5 duplex in its manual; lower running cost; not yet ordered). HP 4202dn remains an option. Code stays IPP-generic; test fixtures must not assume a vendor.
-- Katrina-tunneli endpoint (placeholder preset until Juha provides it).
+- SiEvE (simple-event-funnel) endpoint for the event list (set in the admin page).
 - Voucher defaults: 50 sheets, expiring after 30 days (admin-editable, per voucher).
 - Global hourly cap: default 60 sheets per hour across all phones and devices (admin-editable).
