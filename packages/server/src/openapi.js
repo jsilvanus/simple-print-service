@@ -39,6 +39,86 @@ export const openapiDocument = {
         },
       },
     },
+    "/api/v1/admin/leaflets": {
+      get: {
+        summary: "List all leaflets, inactive ones included (admin)",
+        responses: {
+          200: { description: "Leaflets in display order", content: { "application/json": { schema: { $ref: "#/components/schemas/LeafletList" } } } },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+      post: {
+        summary: "Create a leaflet (admin); it goes last in the display order; upload the PDF separately",
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/LeafletInput" } } } },
+        responses: {
+          201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Leaflet" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/leaflets/order": {
+      put: {
+        summary: "Set the display order (admin): ids get positions 1..n; leaflets not listed follow in their current order",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["ids"],
+                properties: { ids: { type: "array", items: { type: "string", format: "uuid" }, uniqueItems: true } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: "All leaflets in the new order", content: { "application/json": { schema: { $ref: "#/components/schemas/LeafletList" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/leaflets/{id}": {
+      parameters: [{ $ref: "#/components/parameters/LeafletId" }],
+      patch: {
+        summary: "Change a leaflet's metadata, including isActive (admin)",
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/LeafletPatch" } } } },
+        responses: {
+          200: { description: "Updated", content: { "application/json": { schema: { $ref: "#/components/schemas/Leaflet" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+        },
+      },
+      delete: {
+        summary: "Delete a leaflet and its files (admin); refused with 409 when print jobs refer to it",
+        responses: {
+          204: { description: "Deleted" },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+          409: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
+    "/api/v1/admin/leaflets/{id}/pdf": {
+      parameters: [{ $ref: "#/components/parameters/LeafletId" }],
+      put: {
+        summary: "Upload or replace the leaflet PDF (admin; multipart field 'file')",
+        requestBody: {
+          required: true,
+          content: { "multipart/form-data": { schema: { type: "object", properties: { file: { type: "string", format: "binary" } }, required: ["file"] } } },
+        },
+        responses: {
+          200: { description: "Stored", content: { "application/json": { schema: { $ref: "#/components/schemas/Leaflet" } } } },
+          400: { $ref: "#/components/responses/Error" },
+          403: { $ref: "#/components/responses/Error" },
+          404: { $ref: "#/components/responses/Error" },
+          413: { $ref: "#/components/responses/Error" },
+          415: { $ref: "#/components/responses/Error" },
+        },
+      },
+    },
     "/api/v1/health": {
       get: {
         summary: "Health check",
@@ -201,13 +281,14 @@ export const openapiDocument = {
     schemas: {
       Leaflet: {
         type: "object",
-        required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "enableOn", "disableOn", "isActive", "tags", "createdAt", "updatedAt"],
+        required: ["id", "title", "description", "hasPdf", "sizeBytes", "sides", "enableOn", "disableOn", "isActive", "tags", "position", "createdAt", "updatedAt"],
         properties: {
           id: { type: "string", format: "uuid" },
           title: { type: "string", maxLength: 200 },
           description: { type: "string", maxLength: 2000 },
           hasPdf: { type: "boolean" },
           sizeBytes: { type: ["integer", "null"] },
+          position: { type: "integer", minimum: 0, description: "Display order: lower comes first; ties by creation time" },
           sides: { type: "string", enum: ["one-sided", "two-sided-long-edge", "two-sided-short-edge"], default: "one-sided" },
           enableOn: { type: ["string", "null"], description: "ISO date or datetime when the leaflet becomes active" },
           disableOn: { type: ["string", "null"], description: "ISO date or datetime when the leaflet expires" },

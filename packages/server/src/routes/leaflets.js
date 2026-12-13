@@ -1,6 +1,23 @@
 import { HttpError } from "../errors.js";
 
 /**
+ * Reads the PDF bytes from a multipart request (field 'file'), with the size check.
+ * Shared with the admin leaflet routes.
+ * @param {import("fastify").FastifyRequest} request
+ * @param {number} maxPdfBytes
+ * @returns {Promise<Buffer>}
+ */
+export async function readPdfUpload(request, maxPdfBytes) {
+  const file = await request.file();
+  if (!file) throw new HttpError(400, "send the PDF as multipart field 'file'");
+  if (file.fieldname !== "file") throw new HttpError(400, "send the PDF as multipart field 'file'");
+  // toBuffer() throws FST_REQ_FILE_TOO_LARGE above maxPdfBytes (mapped to 413 by the app).
+  const data = await file.toBuffer();
+  if (data.length > maxPdfBytes) throw new HttpError(413, "PDF is too large");
+  return data;
+}
+
+/**
  * Leaflet routes under /api/v1/leaflets.
  * @param {import("fastify").FastifyInstance} app
  * @param {{ store: ReturnType<import("../leaflets.js").createLeafletStore>, maxPdfBytes: number }} deps
@@ -47,12 +64,7 @@ export function registerLeafletRoutes(app, { store, maxPdfBytes, verifyBearer = 
 
   app.put("/api/v1/leaflets/:id/pdf", async (request) => {
     await requireAuth(request);
-    const file = await request.file();
-    if (!file) throw new HttpError(400, "send the PDF as multipart field 'file'");
-    if (file.fieldname !== "file") throw new HttpError(400, "send the PDF as multipart field 'file'");
-    // toBuffer() throws FST_REQ_FILE_TOO_LARGE above maxPdfBytes (mapped to 413 by the app).
-    const data = await file.toBuffer();
-    if (data.length > maxPdfBytes) throw new HttpError(413, "PDF is too large");
+    const data = await readPdfUpload(request, maxPdfBytes);
     return store.setPdf(request.params.id, data);
   });
 
