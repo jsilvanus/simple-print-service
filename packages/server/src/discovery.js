@@ -11,15 +11,20 @@
  * @param {string} [options.serviceName]
  * @param {string} [options.venue]
  * @param {string} [options.clientId]
+ * @param {string} [options.organization] shown in names as "Sipsi - ... (organization)"
  */
+export const DEFAULT_ORGANIZATION = "Riihimäen seurakunta";
+
 export function buildSipsiDiscoveryPayload({
   publicUrl,
   serviceId = "sipsi",
-  serviceName = "Esitteiden itsetulostus (Sipsi)",
+  serviceName = `Sipsi (${DEFAULT_ORGANIZATION})`,
   venue = "parish-wide",
   clientId,
+  organization = DEFAULT_ORGANIZATION,
 }) {
   const baseUrl = String(publicUrl || "").replace(/\/+$/, "");
+  const org = String(organization || "").trim() || DEFAULT_ORGANIZATION;
   return {
     id: serviceId,
     name: serviceName,
@@ -29,6 +34,7 @@ export function buildSipsiDiscoveryPayload({
     auth: clientId ? { type: "oidc", client_id: clientId } : { type: "none" },
     capabilities: ["print_leaflet", "media_library", "export_target"],
     metadata: {
+      organization: org,
       media_library: {
         list_endpoint: "/api/v1/leaflets?includeInactive=true",
         thumbnail_endpoint: "/api/v1/leaflets/{id}/thumbnail",
@@ -38,7 +44,8 @@ export function buildSipsiDiscoveryPayload({
       export_targets: [
         {
           id: "sipsi-leaflets",
-          name: "Esitteiden itsetulostus (Sipsi)",
+          name: `Sipsi - Esitteiden itsetulostus (${org})`,
+          description: "Esitteiden itsetulostus",
           category: "print",
           formats: ["pdf_standard"],
           document_size: "a4",
@@ -65,6 +72,7 @@ export function buildSipsiDiscoveryPayload({
  * @param {string} [options.serviceId]
  * @param {string} [options.serviceName]
  * @param {string} [options.venue]
+ * @param {string} [options.organization]
  * @param {number} [options.heartbeatIntervalMs]
  * @param {typeof fetch} [options.fetchImpl]
  * @param {(message: string) => void} [options.log]
@@ -75,8 +83,9 @@ export function startDiscoveryRegistration({
   clientSecret,
   publicUrl,
   serviceId = "sipsi",
-  serviceName = "Esitteiden itsetulostus (Sipsi)",
+  serviceName = `Sipsi (${DEFAULT_ORGANIZATION})`,
   venue = "parish-wide",
+  organization = DEFAULT_ORGANIZATION,
   heartbeatIntervalMs = 60_000,
   fetchImpl = fetch,
   log = () => {},
@@ -90,6 +99,7 @@ export function startDiscoveryRegistration({
     serviceName,
     venue,
     clientId,
+    organization,
   });
 
   let timer = null;

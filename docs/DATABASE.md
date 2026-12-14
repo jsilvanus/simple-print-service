@@ -92,7 +92,7 @@ in the repository.
 | `SIPSI_MAX_VOUCHER_PDF_BYTES` | no | Largest voucher upload, default 10 MB. The multipart limit (`SIPSI_MAX_PDF_BYTES`) still applies above it. |
 | `SIPSI_MAX_VOUCHER_PDF_PAGES` | no | Most pages in a voucher upload, default 20. |
 | `SIPSI_MAX_PDF_BYTES` | no | Largest PDF accepted, default 20 MB. |
-| `SIPSI_DISCOVERY_SERVICE_ID`, `SIPSI_DISCOVERY_SERVICE_NAME`, `SIPSI_DISCOVERY_VENUE` | no | Service registration in Tunnus discovery (defaults `sipsi`, `Esitteiden itsetulostus (Sipsi)` and `parish-wide`). |
+| `SIPSI_DISCOVERY_SERVICE_ID`, `SIPSI_DISCOVERY_SERVICE_NAME`, `SIPSI_DISCOVERY_VENUE`, `SIPSI_DISCOVERY_ORGANIZATION` | no | Service registration in Tunnus discovery (defaults `sipsi`, `Sipsi (<organization>)`, `parish-wide` and organization `Riihimäen seurakunta`). The export target is named `Sipsi - Esitteiden itsetulostus (<organization>)` with description `Esitteiden itsetulostus`. |
 | `WORK_BACKEND` | no | `local` (default, needs poppler) or `fleet`. |
 | `FFFLEET_URL`, `FFFLEET_CLIENT_ID`, `FFFLEET_CLIENT_SECRET` | `WORK_BACKEND=fleet` | The FFFleet worker service. The client secret is secret. |
 
