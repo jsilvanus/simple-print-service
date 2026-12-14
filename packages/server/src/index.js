@@ -151,8 +151,11 @@ if (
     clientSecret: process.env.SIPSI_TUNNUS_CLIENT_SECRET,
     publicUrl: process.env.SIPSI_PUBLIC_URL,
     serviceId: process.env.SIPSI_DISCOVERY_SERVICE_ID || "sipsi",
-    serviceName: process.env.SIPSI_DISCOVERY_SERVICE_NAME || "Esitteiden itsetulostus (Sipsi)",
+    serviceName:
+      process.env.SIPSI_DISCOVERY_SERVICE_NAME ||
+      `Sipsi (${process.env.SIPSI_DISCOVERY_ORGANIZATION || "Riihimäen seurakunta"})`,
     venue: process.env.SIPSI_DISCOVERY_VENUE || "parish-wide",
+    organization: process.env.SIPSI_DISCOVERY_ORGANIZATION || "Riihimäen seurakunta",
     log: (message) => console.log(`[sipsi] ${message}`),
   });
 }

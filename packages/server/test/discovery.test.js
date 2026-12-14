@@ -18,10 +18,12 @@ test("buildSipsiDiscoveryPayload builds print service with pdf_standard A4 expor
     page_image_endpoint: "/api/v1/leaflets/{id}/pages/{page}/image",
     supports_overwrite: true,
   });
+  assert.equal(payload.metadata.organization, "Riihimäen seurakunta");
   assert.equal(payload.metadata.export_targets.length, 1);
   assert.deepEqual(payload.metadata.export_targets[0], {
     id: "sipsi-leaflets",
-    name: "Esitteiden itsetulostus (Sipsi)",
+    name: "Sipsi - Esitteiden itsetulostus (Riihimäen seurakunta)",
+    description: "Esitteiden itsetulostus",
     category: "print",
     formats: ["pdf_standard"],
     document_size: "a4",
