@@ -11,6 +11,13 @@ test("buildSipsiDiscoveryPayload builds print service with pdf_standard A4 expor
   assert.equal(payload.id, "sipsi");
   assert.equal(payload.type, "print");
   assert.equal(payload.endpoint_url, "https://kehitys.riihimaenseurakunta.fi/sipsi");
+  assert.equal(payload.ui_url, "https://kehitys.riihimaenseurakunta.fi/sipsi/admin");
+  assert.equal(payload.openapi_url, "https://kehitys.riihimaenseurakunta.fi/sipsi/api/v1/openapi.json");
+  assert.deepEqual(payload.endpoints, {
+    health: "https://kehitys.riihimaenseurakunta.fi/sipsi/api/v1/health",
+    admin: "https://kehitys.riihimaenseurakunta.fi/sipsi/admin",
+    api: "https://kehitys.riihimaenseurakunta.fi/sipsi/api/v1",
+  });
   assert.deepEqual(payload.capabilities, ["print_leaflet", "media_library", "export_target"]);
   assert.deepEqual(payload.metadata.media_library, {
     list_endpoint: "/api/v1/leaflets?includeInactive=true",

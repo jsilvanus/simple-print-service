@@ -31,6 +31,13 @@ export function buildSipsiDiscoveryPayload({
     type: "print",
     venue,
     endpoint_url: baseUrl,
+    ui_url: `${baseUrl}/admin`,
+    openapi_url: `${baseUrl}/api/v1/openapi.json`,
+    endpoints: {
+      health: `${baseUrl}/api/v1/health`,
+      admin: `${baseUrl}/admin`,
+      api: `${baseUrl}/api/v1`,
+    },
     auth: clientId ? { type: "oidc", client_id: clientId } : { type: "none" },
     capabilities: ["print_leaflet", "media_library", "export_target"],
     metadata: {
